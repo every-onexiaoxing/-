@@ -1,0 +1,60 @@
+{
+  "users": [
+    {
+      "name": "user1",
+      "enabled": false,
+      "phone": "",
+      "password": "",
+      "rolekey": "student",
+      "planId": "",
+      "location": {
+        "address": "",
+        "latitude": "",
+        "longitude": "",
+        "province": "",
+        "city": "",
+        "country": "中国",
+        "lastDetailAddress": ""
+      },
+      "schedule": {
+        "in_time": "08:30",
+        "out_time": "17:30",
+        "days": [
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "enable_in": true,
+        "enable_out": true,
+        "in_jitter_min": 5,
+        "out_jitter_min": 5,
+        "catch_up_min": 180
+      },
+      "captcha": {
+        "enable": true,
+        "max_try": 2,
+        "min_score": 0.42
+      },
+      "report": {
+        "style": "template",
+        "min_len": 300,
+        "llm": {
+          "url": "",
+          "key": "",
+          "model": "gpt-4o-mini"
+        }
+      }
+    }
+  ],
+  "ai": {
+    "enable": false,
+    "url": "",
+    "key": "",
+    "model": "gpt-4o-mini",
+    "temperature": 0.8
+  }
+}

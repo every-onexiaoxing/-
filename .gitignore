@@ -1,0 +1,19 @@
+# runtime / local config
+config.json
+state.json
+run.log
+report_*.txt
+captcha_state.json
+
+# python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# build
+build/
+dist/
+*.spec
+*.exe

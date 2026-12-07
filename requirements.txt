@@ -1,0 +1,5 @@
+pycryptodome>=3.19
+opencv-python>=4.8
+numpy>=1.24
+pillow>=10.0
+ddddocr>=1.4.11
