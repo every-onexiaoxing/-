@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 
 import argparse
+import base64
 import json
 import os
 import sys
@@ -56,7 +57,7 @@ USER_TPL = {
 
 AI_TPL = {"enable": False, "url": "", "key": "", "model": "gpt-4o-mini", "temperature": 0.8}
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 GROUP = "https://t.me/xiaotd123456"
 MAIL = "velmablack871106@outlook.com"
 
@@ -488,6 +489,12 @@ def diag():
             out("  captcha_stdlib ok (pure stdlib fallback, solve=%s)" % hasattr(CL, "solve"))
         except Exception as e2:
             out("  captcha_stdlib FAIL %s: %s" % (type(e2).__name__, e2))
+    try:
+        import captcha_runner as CR
+        st = CR.selftest()
+        out("  backends  %s" % ",".join(st.get("backends") or []))
+    except Exception as e:
+        out("  backends  FAIL %s" % e)
     out("  group     %s" % GROUP)
     out("  contact   %s" % MAIL)
     for f in ("mgd_auto.py", "gxy_v6.py", "report_gen.py"):
@@ -503,6 +510,49 @@ def diag():
     except Exception as e:
         out("  report_gen FAIL %s: %s" % (type(e).__name__, e))
     hr("=")
+
+
+def web_console(host="127.0.0.1", port=8765):
+    try:
+        import web_server
+    except Exception as e:
+        out("[!] web module missing: %s" % e)
+        return
+    out("[i] starting local web console: http://%s:%d/" % (host, port))
+    out("[i] Ctrl+C to stop")
+    web_console_last = None
+    try:
+        web_server.serve(host, port)
+    except KeyboardInterrupt:
+        out("\n[i] web console stopped")
+    except Exception as e:
+        out("[!] web console failed: %s: %s" % (type(e).__name__, e))
+
+
+def media_captcha():
+    out("离线验证码测试：输入图片路径与词列表（如 河,报,拿），空行返回")
+    while True:
+        try:
+            path = input("image path: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            return
+        if not path:
+            return
+        if not os.path.exists(path):
+            out("[!] file not found: %s" % path)
+            continue
+        try:
+            import captcha_runner as CR
+            b64 = base64.b64encode(open(path, "rb").read()).decode()
+        except Exception as e:
+            out("[!] read failed: %s" % e)
+            continue
+        words = input("words (comma): ").strip()
+        r = CR.locate(b64, words.split(","))
+        out("  ok=%s backend=%s score=%.2f %dms" % (r["ok"], r["backend"], r["score"], r["ms"]))
+        out("  points=%s" % r["points"])
+        if r.get("error"):
+            out("  error=%s" % r["error"])
 
 
 def menu():
@@ -525,6 +575,8 @@ def menu():
         out("  8  账号管理")
         out("  9  清理运行残留")
         out(" 10  同步真实坐标（从本月打卡记录回填 config.json）")
+        out(" 11  Web 控制台（本机浏览器 http://127.0.0.1:8765）")
+        out(" 12  验证码测试（离线识图）")
         out("  0  退出")
         hr("=")
         k = input("选择: ").strip()
@@ -571,6 +623,10 @@ def menu():
                 out("[!] 没有启用账号")
                 continue
             syncaddr(us, write=True)
+        elif k == "11":
+            web_console()
+        elif k == "12":
+            media_captcha()
         elif k == "9":
             cleanup()
         elif k == "0":
@@ -586,13 +642,15 @@ def main():
     ap.add_argument("cmd", nargs="?", default=None,
                     choices=[None, "login", "users", "state", "in", "out", "auto", "daemon",
                              "paper", "data", "addr", "syncaddr", "enable", "disable",
-                             "captcha", "clean", "diag"])
+                             "captcha", "web", "clean", "diag"])
     ap.add_argument("--user", default=None)
     ap.add_argument("--rtype", default="week")
     ap.add_argument("--content", default=None)
     ap.add_argument("--dry", action="store_true")
     ap.add_argument("--image", default=None)
     ap.add_argument("--words", default=None)
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8765)
     a = ap.parse_args()
 
     c = load_cfg()
@@ -608,6 +666,10 @@ def main():
     if a.cmd in ("enable", "disable"):
         keys = [x.strip() for x in str(a.user).split(",")] if a.user else []
         set_enabled(c, keys, a.cmd == "enable")
+        return
+
+    if a.cmd == "web":
+        web_console(a.host, a.port)
         return
 
     us = pick_users(M.users(None), a.user)

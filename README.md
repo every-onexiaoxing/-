@@ -3,7 +3,7 @@
 多账号打卡 + 上下班排程 + 周报/日报/月报自动生成，支持接入 OpenAI 兼容大模型。
 两种形态：**源码直跑**（Python）与 **单文件 exe**（免安装，双击即用）。
 
-当前版本 **v1.1.0**
+当前版本 **v1.2.0**
 
 ---
 
@@ -39,7 +39,7 @@ certutil -hashfile gongxueyun_lite.exe SHA256
 ```
 
 期望值见 [`release/SHA256SUMS.txt`](release/SHA256SUMS.txt)：
-`be72ec37fe36567a3424191faceb611857f68be3baeb1effdfddfed366018131`
+`274e7fddabc61bb61d28bc49f586815f441e7bd9795ed90793f8e80706b16ca9`
 
 ### B. 源码运行
 
@@ -58,7 +58,7 @@ Python 3.9+。`ddddocr` 只在走 ddddocr 验证码后端时才用到；缺失�
 | 项目 | 精简版 | 完整版 |
 |---|---|---|
 | 文件 | `release/gongxueyun_lite.exe` | `gongxueyun.exe`（本地包 `gongxueyun_exe.zip`） |
-| 体积 | 13,194,552 B（12.58 MB） | 173,444,659 B（165 MB） |
+| 体积 | 13,238,337 B（12.63 MB） | 173,444,659 B（165 MB） |
 | 验证码 | `captcha_stdlib` 纯标准库 | `ddddocr` + 多尺度模板 |
 | 依赖 | 无（内置 Python 运行时 + pycryptodome） | 无（额外内置 cv2 / numpy / Pillow / onnxruntime） |
 | 识别率 | 中等，偶尔需换题重试 | 高 |
@@ -139,6 +139,7 @@ Python 3.9+。`ddddocr` 只在走 ddddocr 验证码后端时才用到；缺失�
    3-1 上班  3-2 下班  3-3 按排程判定  3-4 常驻守护  3-5 只判定不提交
 4 周报            5 日报                 6 月报
 7 AI 设置         8 账号管理             9 清理运行残留
+10 同步真实坐标   11 Web 控制台          12 验证码测试（离线识图）
 0 退出
 ```
 
@@ -162,6 +163,7 @@ daemon                # 常驻，20 秒轮询
 paper --rtype week    # 周报（day / month 同理）
 paper --rtype week --dry --content "自定义正文"
 captcha --image a.png --words 河,报,拿   # 离线测识别器
+web --port 8765       # 启动本机 Web 控制台 http://127.0.0.1:8765/
 diag                  # 自检
 clean                 # 清登录态 / 日志 / 报告草稿
 ```
@@ -298,7 +300,62 @@ province / city / country / lastDetailAddress` 一起写进 `config.json`，并�
 `md5(device + type + planId + userId + address + SALT)`，
 `device` 与 `address` 只要与请求体不一致就 500，所以坐标、地址、签名三者必须同源。
 
-## 十三、交流与反馈
+## 十三、Web 控制台（v1.2.0）
+
+纯标准库，单文件，默认只绑本机回环，不对外暴露。
+
+```bash
+python app.py web                 # http://127.0.0.1:8765/
+python app.py web --port 8765
+gongxueyun_lite.exe web           # exe 同样可用
+```
+
+六个页签，去掉多余项，只留核心链路：
+
+| 页签 | 内容 |
+|---|---|
+| 概览 | 版本 / 账号数 / 验证码后端 / 诊断 JSON，4 张状态卡 |
+| 账号 | 增删改、启停、登录态与冷却徽标；编辑表单含地址 / 坐标 / 上下班 / 星期 / 滑块 x |
+| 打卡与数据 | 登录、取数据、今日状态、地址、回填坐标、上/下班打卡、按排程、只判定 |
+| 报告 | 周/日/月报：生成预览 → 文本框编辑 → 提交 |
+| 验证码 | 上传图片离线识别 + 选账号从平台取题并识别，结果 JSON（后端、分数、耗时、点位） |
+| 日志 | `run.log` 最近 200 行，5 秒自动刷新 |
+
+接口：
+
+```
+GET  /api/overview            账号列表（密码不回传）、后端、诊断
+GET  /api/diag                仅诊断
+GET  /api/log?n=200           日志尾部
+POST /api/user/save|delete|toggle
+POST /api/action              {name, action, dry}
+POST /api/paper               {name, rtype}            预览
+POST /api/paper/submit        {name, rtype, content}   提交
+POST /api/captcha/solve       {image(b64), words, prefer}
+POST /api/captcha/fetch       {name}                   取题并识别
+```
+
+所有写操作串行加锁；异常统一返回 `{"ok":false,"error":"..."}`，不会把栈抛给前端。
+
+## 十四、验证码模块（v1.2.0）
+
+`captcha_runner.py` 是唯一入口，控制台、Web、打卡链路共用：
+
+| 能力 | 行为 |
+|---|---|
+| 后端顺序 | `ddddocr` → `captcha_stdlib`，缺 cv2 自动跳过前者 |
+| 边界钳制 | 点位夹到 310×155 内并取整 |
+| 数量校验 | 命中点数必须等于词数，否则判失败并带原因 |
+| 阈值 | 仅对 ddddocr 生效（`captcha.min_score`） |
+| 结构化返回 | `ok / points / score / backend / ms / error` |
+| 滑块兜底 | 无 cv2 时读 `captcha.slider_x`，或终端交互输入像素值 |
+
+```bash
+python app.py captcha --image a.png --words 河,报,拿     # 单次输出
+python -c "import captcha_runner as C, json; print(json.dumps(C.selftest()))"
+```
+
+## 十五、交流与反馈
 
 | 渠道 | 地址 |
 |---|---|

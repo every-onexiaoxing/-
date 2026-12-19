@@ -59,7 +59,10 @@ def post(path, body, token=None, uid=None, rolekey=None, sg=None, timeout=15):
 def solve_slider(jigsaw_b64, bg_b64):
 
     import base64, struct
-    import cv2, numpy as np
+    try:
+        import cv2, numpy as np
+    except Exception:
+        return None
 
     t = cv2.imdecode(np.frombuffer(base64.b64decode(jigsaw_b64), np.uint8), cv2.IMREAD_ANYCOLOR)
     b = cv2.imdecode(np.frombuffer(base64.b64decode(bg_b64), np.uint8), cv2.IMREAD_ANYCOLOR)
@@ -76,10 +79,23 @@ def solve_slider(jigsaw_b64, bg_b64):
     dist = round((max_loc[0] + (max_loc[0] + w)) / 2 - png_w / 2, 1)
     return json.dumps({"x": dist, "y": 5}, separators=(",", ":"))
 
+def _ask_slider():
+    import sys
+    msg = ("cv2 not available: open the slider image, read the gap x in pixels "
+           "(image width 310), or put captcha.slider_x into config.json")
+    if not sys.stdin or not sys.stdin.isatty():
+        raise RuntimeError(msg)
+    print(msg)
+    while True:
+        v = input("slider x: ").strip()
+        try:
+            return float(v)
+        except Exception:
+            print("number only")
+
+
 def captcha(token_get=None, manual_x=None):
 
-    if manual_x is not None:
-        return None
     info = post("/session/captcha/v1/get",
                 {"clientUid": uuid.uuid4().hex, "captchaType": "blockPuzzle"})
     if info.get("code") != 200:
@@ -87,9 +103,12 @@ def captcha(token_get=None, manual_x=None):
     d = info["data"]
     sk = d["secretKey"]
     if manual_x is not None:
-        point = json.dumps({"x": manual_x, "y": 5}, separators=(",", ":"))
+        point = json.dumps({"x": float(manual_x), "y": 5}, separators=(",", ":"))
     else:
         point = solve_slider(d["jigsawImageBase64"], d["originalImageBase64"])
+        if point is None:
+            manual_x = _ask_slider()
+            point = json.dumps({"x": float(manual_x), "y": 5}, separators=(",", ":"))
     chk = post("/session/captcha/v1/check", {
         "pointJson": aes_b64(point, sk.encode()),
         "token": d["token"],

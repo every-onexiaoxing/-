@@ -132,7 +132,8 @@ def set_cooldown(u):
 def do_login(u):
     log("logging in (slider included) ...", u["name"])
     t0 = time.time()
-    s = G.login(u["phone"], u["password"])
+    s = G.login(u["phone"], u["password"],
+                manual_x=(u.get("captcha") or {}).get("slider_x"))
     sess_set(u, s)
     log("login ok userId=%s name=%s took %.1fs"
         % (s.get("userId"), s.get("nikeName") or s.get("nickName"), time.time() - t0), u["name"])
@@ -206,36 +207,10 @@ def show_addr(u, sess, pid):
 
 
 def _locate(b64, words):
-    try:
-        import captcha_solver as CS
-        import numpy as np, cv2
-        img = cv2.imdecode(np.frombuffer(base64.b64decode(b64), np.uint8), cv2.IMREAD_COLOR)
-        pts, cands, detail = CS.solve(img, words)
-        if pts:
-            sc = min(v["score"] for v in detail.values()) if detail else 0.0
-            return [tuple(p) for p in pts], float(sc), "ddddocr"
-    except Exception:
-        pass
-    try:
-        import captcha_stdlib as CL
-        import tempfile
-        fd, p = tempfile.mkstemp(suffix=".png")
-        os.close(fd)
-        with open(p, "wb") as f:
-            f.write(base64.b64decode(b64))
-        try:
-            pts, boxes = CL.solve(words, p)
-        finally:
-            try:
-                os.remove(p)
-            except Exception:
-                pass
-        if pts:
-            got = [(int(x["x"]), int(x["y"])) for x in pts]
-            sc = min(float(x.get("score") or 0) for x in pts)
-            return got, float(sc), "stdlib"
-    except Exception:
-        pass
+    import captcha_runner as CR
+    r = CR.locate(b64, words)
+    if r.get("ok"):
+        return r["points"], r["score"], r["backend"]
     return None, 0.0, "none"
 
 
