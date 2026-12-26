@@ -3,7 +3,7 @@
 多账号打卡 + 上下班排程 + 周报/日报/月报自动生成，支持接入 OpenAI 兼容大模型。
 两种形态：**源码直跑**（Python）与 **单文件 exe**（免安装，双击即用）。
 
-当前版本 **v1.3.0**（源码；release 目录的 exe 仍为 v1.2.0，尚未包含 v1.2.1 安全修复与后续界面/自动任务功能，需在 Windows 上用 `build_exe.bat` 重新构建）
+当前版本 **v1.3.0**（源码与 release 目录的 exe 同步，exe 由 GitHub Actions 在 Windows 上构建）
 
 ---
 
@@ -27,7 +27,7 @@
 
 ### A. 直接用 exe（Windows x64，推荐）
 
-1. 下载 [`release/gongxueyun_lite.exe`](release/gongxueyun_lite.exe)（12.58 MB）与 [`release/config.json`](release/config.json)，放同一目录
+1. 下载 [`release/gongxueyun_lite.exe`](release/gongxueyun_lite.exe)（10.50 MB）与 [`release/config.json`](release/config.json)，放同一目录
 2. 双击 exe 进菜单 → `8 账号管理` → `1 新增账号`（手机号、密码、打卡地址、经纬度、上下班时间）
 3. 菜单 `1 登录`，再 `2 获取数据` 核对计划与岗位
 4. 菜单 `3 自动打卡` → `4 常驻守护`，或挂系统计划任务
@@ -39,7 +39,7 @@ certutil -hashfile gongxueyun_lite.exe SHA256
 ```
 
 期望值见 [`release/SHA256SUMS.txt`](release/SHA256SUMS.txt)：
-`274e7fddabc61bb61d28bc49f586815f441e7bd9795ed90793f8e80706b16ca9`
+`347ff153925d3a7981153d778912d786d134316ea4ff385464c1936bda6cb171`
 
 ### B. 源码运行
 
@@ -58,7 +58,7 @@ Python 3.9+。`ddddocr` 只在走 ddddocr 验证码后端时才用到；缺失�
 | 项目 | 精简版 | 完整版 |
 |---|---|---|
 | 文件 | `release/gongxueyun_lite.exe` | `gongxueyun.exe`（本地包 `gongxueyun_exe.zip`） |
-| 体积 | 13,238,337 B（12.63 MB） | 173,444,659 B（165 MB） |
+| 体积 | 11,005,541 B（10.50 MB） | 173,444,659 B（165 MB） |
 | 验证码 | `captcha_stdlib` 纯标准库 | `ddddocr` + 多尺度模板 |
 | 依赖 | 无（内置 Python 运行时 + pycryptodome） | 无（额外内置 cv2 / numpy / Pillow / onnxruntime） |
 | 识别率 | 中等，偶尔需换题重试 | 高 |
@@ -190,7 +190,7 @@ Windows 上双击或运行 `build_exe.bat` 构建精简版，`build_exe.bat full
 pip install -r requirements.txt pyinstaller
 ```
 
-精简版（12.6 MB，约 17 秒）：
+精简版（10.5 MB，约 17 秒）：
 
 ```bash
 pyinstaller --onefile --console --name gongxueyun_lite ^

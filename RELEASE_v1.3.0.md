@@ -1,7 +1,6 @@
-# v1.3.0（自动任务，源码）
+# 工学云 / 蘑菇丁 助手 v1.3.0
 
-> release 目录中的 `gongxueyun_lite.exe` 仍为 v1.2.0。
-> 在 Windows 上运行 `build_exe.bat` 重新构建后，才包含本版功能。
+> release 目录中的 `gongxueyun_lite.exe` 已同步更新为 v1.3.0（10.50 MB，SHA256 `347ff153925d3a7981153d778912d786d134316ea4ff385464c1936bda6cb171`）。
 
 ## 新增：自动任务（输入天数 + 勾选提交）
 
