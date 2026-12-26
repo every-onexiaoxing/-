@@ -8,6 +8,7 @@ import os
 import sys
 import time
 import datetime
+import calendar
 import getpass
 
 FROZEN = getattr(sys, "frozen", False)
@@ -59,7 +60,22 @@ USER_TPL = {
 
 AI_TPL = {"enable": False, "url": "", "key": "", "model": "gpt-4o-mini", "temperature": 0.8}
 
-VERSION = "1.2.1"
+AUTO_TPL = {
+    "enable": False,
+    "days": 30,
+    "start_date": "",
+    "end_date": "",
+    "punch_in": True,
+    "punch_out": True,
+    "daily_report": False,
+    "weekly_report": True,
+    "monthly_report": True,
+    "report_time": "18:30",
+    "weekly_day": 5,
+}
+AUTO_STATE_PATH = os.path.join(BASE, "automation_state.json")
+
+VERSION = "1.3.0"
 GROUP = "https://t.me/xiaotd123456"
 MAIL = "velmablack871106@outlook.com"
 
@@ -210,6 +226,183 @@ def do_data(us):
             out("  [!!] %s: %s" % (type(e).__name__, e))
 
 
+
+# ---------------------------------------------------------------- automation
+def automation_cfg(c=None):
+    c = c if c is not None else load_cfg()
+    auto = json.loads(json.dumps(AUTO_TPL))
+    auto.update(c.get("automation") or {})
+    return auto
+
+
+def _parse_date(value):
+    try:
+        return datetime.date.fromisoformat(str(value))
+    except Exception:
+        return None
+
+
+def automation_window(auto):
+    """(start, end) dates for the configured run, or (None, None)."""
+    start = _parse_date(auto.get("start_date"))
+    end = _parse_date(auto.get("end_date"))
+    if start and not end:
+        try:
+            days = max(1, int(auto.get("days") or 1))
+        except Exception:
+            days = 1
+        end = start + datetime.timedelta(days=days - 1)
+    return start, end
+
+
+def set_automation(c, days, punch_in=True, punch_out=True, daily_report=False,
+                   weekly_report=True, monthly_report=True, report_time="18:30",
+                   weekly_day=5, today=None):
+    today = today or datetime.date.today()
+    days = max(1, min(365, int(days)))
+    auto = {
+        "enable": True,
+        "days": days,
+        "start_date": today.isoformat(),
+        "end_date": (today + datetime.timedelta(days=days - 1)).isoformat(),
+        "punch_in": bool(punch_in),
+        "punch_out": bool(punch_out),
+        "daily_report": bool(daily_report),
+        "weekly_report": bool(weekly_report),
+        "monthly_report": bool(monthly_report),
+        "report_time": report_time,
+        "weekly_day": max(1, min(7, int(weekly_day))),
+    }
+    c["automation"] = auto
+    return auto
+
+
+def automation_active(auto, today=None):
+    if not auto.get("enable"):
+        return False
+    start, end = automation_window(auto)
+    if not start or not end:
+        return False
+    today = today or datetime.date.today()
+    return start <= today <= end
+
+
+def report_due(auto, now=None):
+    """Report types due at `now`: [(rtype, period_key), ...].
+
+    Daily: every day after report_time. Weekly: on weekly_day (1=Mon)
+    after report_time. Monthly: on the last day of the month.
+    """
+    now = now or datetime.datetime.now()
+    try:
+        rh, rm = [int(x) for x in str(auto.get("report_time") or "18:30").split(":")]
+    except Exception:
+        rh, rm = 18, 30
+    if now.hour * 60 + now.minute < rh * 60 + rm:
+        return []
+    due = []
+    if auto.get("daily_report"):
+        due.append(("day", now.strftime("%Y-%m-%d")))
+    if auto.get("weekly_report") and now.isoweekday() == int(auto.get("weekly_day") or 5):
+        iso = now.isocalendar()
+        due.append(("week", "%04d-W%02d" % (iso[0], iso[1])))
+    if auto.get("monthly_report"):
+        last = calendar.monthrange(now.year, now.month)[1]
+        if now.day == last:
+            due.append(("month", now.strftime("%Y-%m")))
+    return due
+
+
+def _auto_state_load():
+    try:
+        with open(AUTO_STATE_PATH, encoding="utf-8") as f:
+            return json.load(f) or {}
+    except Exception:
+        return {}
+
+
+def _auto_state_save(state):
+    try:
+        M.atomic_write_json(AUTO_STATE_PATH, state)
+    except Exception:
+        pass
+
+
+def submit_auto_reports(us, auto, now=None):
+    """Submit checked report types once per period per account.
+
+    A failed attempt is retried at most once an hour; a success is
+    recorded in automation_state.json and never submitted again.
+    """
+    due = report_due(auto, now)
+    if not due:
+        return 0
+    now = now or datetime.datetime.now()
+    state = _auto_state_load()
+    submitted = 0
+    for u in us:
+        for rtype, period in due:
+            key = "%s|%s|%s" % (M.state_key(u), rtype, period)
+            rec = state.get(key) or {}
+            if rec.get("done"):
+                continue
+            last_try = rec.get("last_try") or 0
+            if now.timestamp() - last_try < 3600:
+                continue
+            state[key] = {"done": False, "last_try": now.timestamp()}
+            _auto_state_save(state)
+            try:
+                sess = M.session(u)
+                pid = M.ensure_plan(u, sess)
+                ok = M.do_paper(u, sess, pid, rtype)
+            except Exception as e:
+                M.log("auto %s report failed: %s: %s" % (rtype, type(e).__name__, e),
+                      u.get("name"))
+                ok = False
+            if ok:
+                state[key] = {"done": True, "last_try": now.timestamp(),
+                              "at": now.strftime("%Y-%m-%d %H:%M:%S")}
+                _auto_state_save(state)
+                submitted += 1
+                M.log("auto %s report submitted (%s)" % (rtype, period), u.get("name"))
+    return submitted
+
+
+def automation_tick(current, stop_when_disabled=False):
+    """One daemon minute. Returns False when the run window has ended."""
+    c = load_cfg()
+    apply_cfg(c)
+    auto = automation_cfg(c)
+    if not auto.get("enable"):
+        if stop_when_disabled:
+            return False
+        for u in current:
+            M.run_for_user(u, "auto")
+        return True
+    start, end = automation_window(auto)
+    today = datetime.date.today()
+    if end and today > end:
+        auto["enable"] = False
+        c["automation"] = auto
+        save_cfg(c)
+        out("[i] 自动任务已结束（%s 至 %s，共 %s 天）"
+            % (auto.get("start_date"), auto.get("end_date"), auto.get("days")))
+        M.log("automation window ended, daemon stops")
+        return False
+    if start and today < start:
+        M.log("automation starts on %s, waiting" % start.isoformat())
+        return True
+    for u in current:
+        uu = dict(u)
+        sc = dict(u.get("schedule") or {})
+        sc["enable_in"] = bool(auto.get("punch_in", True))
+        sc["enable_out"] = bool(auto.get("punch_out", True))
+        uu["schedule"] = sc
+        M.run_for_user(uu, "auto")
+    submit_auto_reports(current, auto)
+    return True
+
+
 # ---------------------------------------------------------------- punch
 def do_punch(us, mode="auto", dry=False):
     for u in us:
@@ -226,7 +419,7 @@ def do_punch(us, mode="auto", dry=False):
             M.log("error: %s: %s" % (type(e).__name__, e), u.get("name"))
 
 
-def do_daemon(us):
+def do_daemon(us, for_automation=False):
     # Preserve a --user selection across reloads; with no initial selection,
     # follow whatever accounts are enabled in the current config.
     selected = {M.state_key(u) for u in us}
@@ -237,7 +430,9 @@ def do_daemon(us):
         if selected:
             current = [u for u in current if M.state_key(u) in selected]
         return current
-    return M.daemon(us, reload_users=reload_users)
+    tick = (lambda cur: automation_tick(cur, stop_when_disabled=True)) \
+        if for_automation else automation_tick
+    return M.daemon(us, reload_users=reload_users, tick=tick)
 
 
 # ---------------------------------------------------------------- report
@@ -277,34 +472,99 @@ def ask(prompt, default=""):
     return v if v else default
 
 
+def confirm(prompt):
+    return input("%s [y/N]: " % prompt).strip().lower() in ("y", "yes")
+
+
+def ask_int(prompt, default, lo=0, hi=100000):
+    while True:
+        raw = ask(prompt, str(default))
+        try:
+            value = int(raw)
+        except ValueError:
+            out("[!] 请输入整数")
+            continue
+        if not lo <= value <= hi:
+            out("[!] 范围应在 %d-%d 之间" % (lo, hi))
+            continue
+        return value
+
+
+def ask_time(prompt, default):
+    while True:
+        raw = ask(prompt, default).replace("：", ":")
+        parts = raw.split(":")
+        try:
+            h, m = int(parts[0]), int(parts[1])
+            if len(parts) != 2 or not (0 <= h <= 23 and 0 <= m <= 59):
+                raise ValueError
+        except (ValueError, IndexError):
+            out("[!] 时间格式应为 HH:MM，例如 08:30")
+            continue
+        return "%02d:%02d" % (h, m)
+
+
+def ask_days(default):
+    while True:
+        raw = ask("打卡星期 1-7 逗号分隔 (1=周一)", ",".join(str(x) for x in default))
+        try:
+            days = sorted({int(x) for x in raw.replace("，", ",").split(",") if x.strip()})
+        except ValueError:
+            days = []
+        if days and all(1 <= d <= 7 for d in days):
+            return days
+        out("[!] 星期只能填 1-7，例如 1,2,3,4,5")
+
+
+def ask_coord(prompt, default, lo, hi):
+    while True:
+        raw = ask(prompt, str(default or ""))
+        if raw == "":
+            return ""
+        try:
+            value = float(raw)
+        except ValueError:
+            out("[!] 请输入数字坐标")
+            continue
+        if not lo <= value <= hi:
+            out("[!] 坐标超出范围 %s 到 %s" % (lo, hi))
+            continue
+        return raw
+
+
+def mask_phone(phone):
+    phone = str(phone or "")
+    return phone[:3] + "****" + phone[-4:] if len(phone) >= 8 else (phone or "-")
+
+
 def edit_user(u):
+    out("")
+    out("--- 账号 ---")
     u["name"] = ask("代号", u.get("name") or "user1")
     u["phone"] = ask("手机号", u.get("phone", ""))
     try:
-        pwd = getpass.getpass("密码(回车不改): ").strip()
+        pwd = getpass.getpass("密码（回车不改，不回显）: ").strip()
     except (EOFError, KeyboardInterrupt):
         pwd = ""
     if pwd:
         u["password"] = pwd
         M.clear_session(u)
     loc = u.setdefault("location", {})
-    loc["address"] = ask("打卡地址(显示用)", loc.get("address", ""))
-    loc["latitude"] = ask("纬度", loc.get("latitude", ""))
-    loc["longitude"] = ask("经度", loc.get("longitude", ""))
+    out("--- 打卡地点 ---")
+    loc["address"] = ask("打卡地址（显示用）", loc.get("address", ""))
+    loc["latitude"] = ask_coord("纬度", loc.get("latitude", ""), -90, 90)
+    loc["longitude"] = ask_coord("经度", loc.get("longitude", ""), -180, 180)
     loc["province"] = ask("省", loc.get("province", ""))
     loc["city"] = ask("市", loc.get("city", ""))
     loc["lastDetailAddress"] = ask("门牌/楼栋", loc.get("lastDetailAddress", ""))
     sc = u.setdefault("schedule", {})
-    sc["in_time"] = ask("上班时间 HH:MM", sc.get("in_time", "08:30"))
-    sc["out_time"] = ask("下班时间 HH:MM", sc.get("out_time", "17:30"))
-    days = ask("打卡星期 1-7 逗号分隔 (1=周一)", ",".join(str(x) for x in sc.get("days", [1, 2, 3, 4, 5, 6, 7])))
-    try:
-        sc["days"] = [int(x) for x in days.replace("，", ",").split(",") if x.strip()]
-    except Exception:
-        pass
-    sc["in_jitter_min"] = int(ask("上班随机浮动分钟", str(sc.get("in_jitter_min", 5))) or 5)
-    sc["out_jitter_min"] = int(ask("下班随机浮动分钟", str(sc.get("out_jitter_min", 5))) or 5)
-    sc["catch_up_min"] = int(ask("迟到补打窗口分钟", str(sc.get("catch_up_min", 180))) or 180)
+    out("--- 作息 ---")
+    sc["in_time"] = ask_time("上班时间 HH:MM", sc.get("in_time", "08:30"))
+    sc["out_time"] = ask_time("下班时间 HH:MM", sc.get("out_time", "17:30"))
+    sc["days"] = ask_days(sc.get("days", [1, 2, 3, 4, 5, 6, 7]))
+    sc["in_jitter_min"] = ask_int("上班随机浮动分钟", sc.get("in_jitter_min", 5), 0, 120)
+    sc["out_jitter_min"] = ask_int("下班随机浮动分钟", sc.get("out_jitter_min", 5), 0, 120)
+    sc["catch_up_min"] = ask_int("迟到补打窗口分钟", sc.get("catch_up_min", 180), 0, 1440)
     u["enabled"] = ask("启用? y/n", "y" if u.get("enabled", True) else "n").lower().startswith("y")
     u.setdefault("captcha", {"enable": True, "max_try": 2, "min_score": 0.42})
     u.setdefault("report", {"style": "template", "min_len": 300,
@@ -315,58 +575,143 @@ def edit_user(u):
 
 
 def show_users(c):
-    hr("=")
-    for i, u in enumerate(c.get("users", []), 1):
-        out("%d) %-10s %-13s %s  上班 %s 下班 %s" % (
-            i, u.get("name"), u.get("phone"), "启用" if u.get("enabled", True) else "停用",
-            (u.get("schedule") or {}).get("in_time"), (u.get("schedule") or {}).get("out_time")))
+    users = c.get("users", [])
+    if not users:
+        out("（暂无账号）")
+    for i, u in enumerate(users, 1):
+        sc = u.get("schedule") or {}
+        try:
+            logged = bool(M.sess_get(u))
+        except Exception:
+            logged = False
+        out("%2d. %-12s %-13s %s / %s  %s-%s" % (
+            i, u.get("name"), mask_phone(u.get("phone")),
+            "启用" if u.get("enabled", True) else "停用",
+            "已登录" if logged else "未登录",
+            sc.get("in_time") or "-", sc.get("out_time") or "-"))
     ai = c.get("ai") or {}
-    out("AI: %s  %s  %s" % ("开" if ai.get("enable") else "关", ai.get("model"), ai.get("url")))
-    hr("=")
+    out("AI 报告: %s%s" % ("开" if ai.get("enable") else "关",
+                           ("（%s）" % ai.get("model")) if ai.get("enable") else ""))
+
+
+def _pick_index(c, action):
+    raw = input("要%s的账号序号（回车取消）: " % action).strip()
+    if not raw:
+        return None
+    if raw.isdigit() and 1 <= int(raw) <= len(c.get("users", [])):
+        return int(raw) - 1
+    out("[!] 序号无效")
+    return None
 
 
 def menu_accounts(c):
     while True:
+        hr("-")
+        out("账号管理")
         show_users(c)
-        out("1 新增账号  2 编辑账号  3 启用/停用  4 删除账号  0 返回")
+        hr("-")
+        out(" 1 新增账号    2 编辑账号    3 启用/停用    4 删除账号    0 返回")
         k = input("选择: ").strip()
         if k == "1":
             u = edit_user(json.loads(json.dumps(USER_TPL)))
-            c["users"].append(u)
+            c.setdefault("users", []).append(u)
             save_cfg(c)
-            out("[i] 已保存")
+            out("[i] 已保存账号 %s" % u.get("name"))
         elif k == "2":
-            idx = input("序号: ").strip()
-            if idx.isdigit() and 1 <= int(idx) <= len(c["users"]):
-                edit_user(c["users"][int(idx) - 1])
+            idx = _pick_index(c, "编辑")
+            if idx is not None:
+                edit_user(c["users"][idx])
                 save_cfg(c)
                 out("[i] 已保存")
         elif k == "3":
-            idx = input("序号: ").strip()
-            if idx.isdigit() and 1 <= int(idx) <= len(c["users"]):
-                u = c["users"][int(idx) - 1]
+            idx = _pick_index(c, "启用/停用")
+            if idx is not None:
+                u = c["users"][idx]
                 u["enabled"] = not u.get("enabled", True)
                 save_cfg(c)
+                out("[i] %s 已%s" % (u.get("name"), "启用" if u["enabled"] else "停用"))
         elif k == "4":
-            idx = input("序号: ").strip()
-            if idx.isdigit() and 1 <= int(idx) <= len(c["users"]):
-                c["users"].pop(int(idx) - 1)
-                save_cfg(c)
+            idx = _pick_index(c, "删除")
+            if idx is not None:
+                u = c["users"][idx]
+                if confirm("确定删除账号 %s（%s）? 此操作不可恢复"
+                           % (u.get("name"), mask_phone(u.get("phone")))):
+                    M.clear_session(u)
+                    c["users"].pop(idx)
+                    save_cfg(c)
+                    out("[i] 已删除")
+                else:
+                    out("[i] 已取消")
         elif k == "0":
             return
+        else:
+            out("[?] 无此选项，请输入 0-4")
 
+
+
+def _check(prompt, current):
+    return ask("%s? y/n" % prompt, "y" if current else "n").lower().startswith("y")
+
+
+def menu_automation(c):
+    auto = automation_cfg(c)
+    hr("-")
+    out("自动任务设置")
+    if auto.get("enable"):
+        out("当前: 已开启，%s 至 %s（%s 天）" % (
+            auto.get("start_date"), auto.get("end_date"), auto.get("days")))
+        out("勾选: 上班打卡=%s 下班打卡=%s 日报=%s 周报=%s 月报=%s" % tuple(
+            "是" if auto.get(k) else "否" for k in
+            ("punch_in", "punch_out", "daily_report", "weekly_report", "monthly_report")))
+        out("报告提交时间 %s，周报在星期%s" % (auto.get("report_time"), auto.get("weekly_day")))
+        if confirm("关闭自动任务?"):
+            auto["enable"] = False
+            c["automation"] = auto
+            save_cfg(c)
+            out("[i] 自动任务已关闭")
+            return
+        if not confirm("重新设置?"):
+            return
+    else:
+        out("当前: 未开启。设置后由常驻守护按天数自动执行勾选的项目。")
+    days = ask_int("自动运行天数（从今天算起）", auto.get("days") or 30, 1, 365)
+    punch_in = _check("上班打卡", auto.get("punch_in", True))
+    punch_out = _check("下班打卡", auto.get("punch_out", True))
+    daily = _check("自动提交日报", auto.get("daily_report", False))
+    weekly = _check("自动提交周报", auto.get("weekly_report", True))
+    monthly = _check("自动提交月报", auto.get("monthly_report", True))
+    report_time = ask_time("报告提交时间 HH:MM", auto.get("report_time") or "18:30")
+    weekly_day = ask_int("周报在星期几提交（1=周一）", auto.get("weekly_day") or 5, 1, 7)
+    if not (punch_in or punch_out or daily or weekly or monthly):
+        out("[!] 至少勾选一项，已取消")
+        return
+    auto = set_automation(c, days, punch_in, punch_out, daily, weekly, monthly,
+                          report_time, weekly_day)
+    save_cfg(c)
+    apply_cfg(c)
+    out("[i] 已保存：%s 至 %s，共 %d 天" % (auto["start_date"], auto["end_date"], days))
+    out("    上班=%s 下班=%s 日报=%s 周报=%s 月报=%s，报告 %s 提交" % (
+        "是" if punch_in else "否", "是" if punch_out else "否",
+        "是" if daily else "否", "是" if weekly else "否",
+        "是" if monthly else "否", report_time))
+    out("    周报在星期%d，月报在每月最后一天，同一周期只提交一次" % weekly_day)
+    out("[i] 开始按要求定时执行，窗口需保持打开；Ctrl+C 可停止（设置保留）")
+    do_daemon(M.users(None), for_automation=True)
 
 def menu_ai(c):
     ai = c.setdefault("ai", json.loads(json.dumps(AI_TPL)))
-    hr("=")
+    hr("-")
+    out("AI 大模型设置")
     out("当前: %s  model=%s  url=%s  key=%s" % (
-        "开" if ai.get("enable") else "关", ai.get("model"), ai.get("url"),
-        ("***" + str(ai.get("key"))[-4:]) if ai.get("key") else ""))
+        "开" if ai.get("enable") else "关", ai.get("model"), ai.get("url") or "-",
+        ("***" + str(ai.get("key"))[-4:]) if ai.get("key") else "未设置"))
     out("兼容 OpenAI 的 /chat/completions 接口，url 填到 /v1 这一层")
     out("例: https://api.openai.com/v1   或   https://xxx.cn/v1")
     ai["url"] = ask("base url", ai.get("url", ""))
+    if ai["url"].startswith("http://"):
+        out("[!] 注意：http 地址会明文发送 API Key，建议改用 https")
     try:
-        key = getpass.getpass("api key(回车不改): ").strip()
+        key = getpass.getpass("api key（回车不改，不回显）: ").strip()
     except (EOFError, KeyboardInterrupt):
         key = ""
     if key:
@@ -374,6 +719,7 @@ def menu_ai(c):
     ai["model"] = ask("模型名", ai.get("model", "gpt-4o-mini"))
     ai["enable"] = ask("启用 AI 生成报告? y/n", "y" if ai.get("enable") else "n").lower().startswith("y")
     save_cfg(c)
+    apply_cfg(c)
     out("[i] 已保存，报告生成时%s" % ("走大模型" if ai["enable"] else "走内置模板"))
 
 
@@ -445,7 +791,11 @@ def syncaddr(us, write=True):
         out("[i] dry-run, config untouched")
 
 
-def cleanup():
+def cleanup(ask_confirm=False):
+    if ask_confirm and not confirm(
+            "将删除登录态、日志和报告草稿（不删 config.json），确定?"):
+        out("[i] 已取消")
+        return
     n = 0
     for f in ("state.json", "run.log"):
         p = os.path.join(BASE, f)
@@ -573,84 +923,147 @@ def media_captcha():
             out("  error=%s" % r["error"])
 
 
+def clear_screen():
+    if sys.stdout.isatty() and not os.environ.get("GXY_NO_CLEAR"):
+        os.system("cls" if os.name == "nt" else "clear")
+
+
+def pause():
+    try:
+        input("\n按回车返回菜单...")
+    except (EOFError, KeyboardInterrupt):
+        pass
+
+
+def account_summary(c):
+    users = c.get("users", [])
+    enabled = [u for u in users if u.get("enabled", True)]
+    logged = 0
+    for u in enabled:
+        try:
+            if M.sess_get(u):
+                logged += 1
+        except Exception:
+            pass
+    return len(users), len(enabled), logged
+
+
+def print_menu(c):
+    total, enabled, logged = account_summary(c)
+    ai_on = bool((c.get("ai") or {}).get("enable"))
+    hr("=")
+    out("工学云 / 蘑菇丁助手  v%s" % VERSION)
+    out("账号 %d 个（启用 %d，已登录 %d）   AI 报告 %s   %s" % (
+        total, enabled, logged, "开" if ai_on else "关",
+        time.strftime("%Y-%m-%d %H:%M")))
+    out("配置 %s" % CFG_PATH)
+    hr("-")
+    out("账号与数据")
+    out("   1  登录              2  获取数据          8  账号管理")
+    out("  10  同步真实坐标")
+    out("打卡")
+    out("   3  自动打卡（上班 / 下班 / 按排程 / 常驻守护 / 只判定）")
+    out("报告")
+    out("   4  周报              5  日报              6  月报")
+    out("系统")
+    out("   7  AI 大模型设置     9  清理运行残留     11  Web 控制台")
+    out("  12  验证码测试       13  自检诊断         14  自动任务设置")
+    hr("-")
+    out("   0  退出")
+    auto = automation_cfg(c)
+    if auto.get("enable"):
+        out("自动任务: %s 至 %s（%s 天） 上班=%s 下班=%s 日报=%s 周报=%s 月报=%s" % (
+            auto.get("start_date"), auto.get("end_date"), auto.get("days"),
+            "是" if auto.get("punch_in") else "否",
+            "是" if auto.get("punch_out") else "否",
+            "是" if auto.get("daily_report") else "否",
+            "是" if auto.get("weekly_report") else "否",
+            "是" if auto.get("monthly_report") else "否"))
+    if enabled == 0:
+        out("[!] 还没有启用的账号，先选 8 新增并启用账号")
+
+
+def menu_punch(us):
+    hr("-")
+    out("自动打卡")
+    out("  1 上班打卡    2 下班打卡    3 按排程判定一次")
+    out("  4 常驻守护（每分钟检查，Ctrl+C 停止）")
+    out("  5 只判定不提交（预演）    0 返回")
+    m = input("选择: ").strip()
+    if m == "1":
+        do_punch(us, "in")
+    elif m == "2":
+        do_punch(us, "out")
+    elif m == "3":
+        do_punch(us, "auto")
+    elif m == "4":
+        do_daemon(us)
+        return False
+    elif m == "5":
+        do_punch(us, "auto", dry=True)
+    elif m == "0":
+        return False
+    else:
+        out("[?] 无此选项，请输入 0-5")
+    return True
+
+
 def menu():
     c = load_cfg()
     apply_cfg(c)
     while True:
-        hr("=")
-        out("  工学云 / 蘑菇丁 助手  v%s" % VERSION)
-        out("  配置 %s" % CFG_PATH)
-        out("  交流群 %s" % GROUP)
-        out("  联系   %s" % MAIL)
-        hr("=")
-        out("  1  登录（全部启用账号）")
-        out("  2  获取数据（计划/岗位/今日记录/报告规则/地址）")
-        out("  3  自动打卡")
-        out("  4  周报")
-        out("  5  日报")
-        out("  6  月报")
-        out("  7  AI 大模型设置")
-        out("  8  账号管理")
-        out("  9  清理运行残留")
-        out(" 10  同步真实坐标（从本月打卡记录回填 config.json）")
-        out(" 11  Web 控制台（本机浏览器 http://127.0.0.1:8765）")
-        out(" 12  验证码测试（离线识图）")
-        out("  0  退出")
-        hr("=")
-        k = input("选择: ").strip()
-        us = M.users(None)
-        if k == "1":
-            if not us:
-                out("[!] 没有启用账号，先到 8 账号管理")
-                continue
-            do_login(us)
-        elif k == "2":
-            if not us:
-                out("[!] 没有启用账号")
-                continue
-            do_data(us)
-        elif k == "3":
-            if not us:
-                out("[!] 没有启用账号")
-                continue
-            out("1 上班  2 下班  3 按排程判定一次  4 常驻守护  5 只判定不提交")
-            m = input("选择: ").strip()
-            if m == "1":
-                do_punch(us, "in")
-            elif m == "2":
-                do_punch(us, "out")
-            elif m == "3":
-                do_punch(us, "auto")
-            elif m == "4":
-                do_daemon(us)
-            elif m == "5":
-                do_punch(us, "auto", dry=True)
-        elif k in ("4", "5", "6"):
-            if not us:
-                out("[!] 没有启用账号")
-                continue
-            rt = {"4": "week", "5": "day", "6": "month"}[k]
-            do_report(us, rt)
-        elif k == "7":
-            menu_ai(c)
-        elif k == "8":
-            menu_accounts(c)
-            save_cfg(c)
-        elif k == "10":
-            if not us:
-                out("[!] 没有启用账号")
-                continue
-            syncaddr(us, write=True)
-        elif k == "11":
-            web_console()
-        elif k == "12":
-            media_captcha()
-        elif k == "9":
-            cleanup()
-        elif k == "0":
+        clear_screen()
+        print_menu(c)
+        try:
+            k = input("选择: ").strip()
+        except (EOFError, KeyboardInterrupt):
+            out("")
             return
-        else:
-            out("[?] 无此选项")
+        if k == "0":
+            return
+        us = M.users(None)
+        need_pause = True
+        try:
+            if k in ("1", "2", "3", "4", "5", "6", "10") and not us:
+                out("[!] 没有启用账号，先选 8 新增并启用账号")
+            elif k == "1":
+                do_login(us)
+            elif k == "2":
+                do_data(us)
+            elif k == "3":
+                need_pause = menu_punch(us)
+            elif k in ("4", "5", "6"):
+                do_report(us, {"4": "week", "5": "day", "6": "month"}[k])
+            elif k == "7":
+                menu_ai(c)
+            elif k == "8":
+                menu_accounts(c)
+                save_cfg(c)
+                need_pause = False
+            elif k == "9":
+                cleanup(ask_confirm=True)
+            elif k == "10":
+                syncaddr(us, write=True)
+            elif k == "11":
+                web_console()
+                need_pause = False
+            elif k == "12":
+                media_captcha()
+            elif k == "13":
+                diag()
+            elif k == "14":
+                menu_automation(c)
+            else:
+                out("[?] 无此选项，请输入菜单里的数字")
+        except KeyboardInterrupt:
+            out("\n[i] 已取消当前操作")
+        except EOFError:
+            return
+        if need_pause:
+            pause()
+        # Pick up edits made in submenus or by other processes.
+        c = load_cfg()
+        apply_cfg(c)
 
 
 def main():

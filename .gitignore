@@ -10,6 +10,7 @@ clock_captcha.png
 cap/
 .pii-denylist.local
 daemon.lock
+automation_state.json
 *.log
 
 # python

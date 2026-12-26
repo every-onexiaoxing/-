@@ -36,147 +36,227 @@ AUTH_TOKEN = ""
 MAX_BODY_BYTES = 5 * 1024 * 1024
 LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
-PAGE = r"""<!doctype html>
+PAGE = r"""
+<!doctype html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>工学云助手 · 控制台</title>
 <style>
-:root{--bg:#f5f6f8;--card:#fff;--line:#e3e6ec;--text:#1f2329;--sub:#6b7280;--pri:#2563eb;--ok:#16a34a;--bad:#dc2626;--warn:#d97706}
+:root{
+  --bg:#f6f8fa; --card:#ffffff; --card-2:#f6f8fa; --line:#d0d7de;
+  --text:#1f2328; --sub:#59636e; --pri:#0969da; --pri-dark:#0550ae; --pri-soft:#ddf4ff;
+  --ok:#1a7f37; --ok-bg:#dafbe1; --ok-line:#aceebb;
+  --bad:#d1242f; --bad-bg:#ffebe9; --warn:#9a6700; --warn-bg:#fff8c5; --warn-line:#eac54f;
+  --code-bg:#f6f8fa; --code-text:#1f2328;
+}
+body.dark{
+  --bg:#0d1117; --card:#0d1117; --card-2:#161b22; --line:#30363d;
+  --text:#e6edf3; --sub:#7d8590; --pri:#2f81f7; --pri-dark:#1f6feb; --pri-soft:#121d2f;
+  --ok:#3fb950; --ok-bg:#12261e; --ok-line:#238636;
+  --bad:#f85149; --bad-bg:#2d1215; --warn:#d29922; --warn-bg:#2b2111; --warn-line:#9e6a03;
+  --code-bg:#161b22; --code-text:#e6edf3;
+}
 *{box-sizing:border-box}
-body{margin:0;font:14px/1.55 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;background:var(--bg);color:var(--text)}
-header{background:#fff;border-bottom:1px solid var(--line);padding:12px 20px;display:flex;align-items:center;gap:12px}
-header h1{font-size:16px;margin:0;font-weight:600}
-header .ver{font-size:12px;color:var(--sub)}
-header .sp{flex:1}
-main{max-width:1080px;margin:0 auto;padding:16px 16px 48px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:14px 16px;margin-bottom:14px}
-.card h2{font-size:13px;margin:0 0 10px;color:var(--sub);font-weight:600;letter-spacing:.5px}
+body{margin:0;min-height:100vh;background:var(--bg);color:var(--text);
+  font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
+header{background:var(--card);border-bottom:1px solid var(--line)}
+.hwrap{max-width:1080px;margin:0 auto;padding:12px 20px;display:flex;align-items:center;gap:12px}
+.logo{width:32px;height:32px;border-radius:6px;flex:none;display:grid;place-items:center;
+  color:var(--text);background:var(--card-2);border:1px solid var(--line)}
+.logo svg{width:18px;height:18px}
+.htitle h1{font-size:16px;margin:0;font-weight:600}
+.htitle p{margin:0;font-size:12px;color:var(--sub)}
+.ver{font-size:12px;color:var(--sub);border:1px solid var(--line);padding:1px 7px;border-radius:999px;white-space:nowrap}
+.sp{flex:1}
+main{max-width:1080px;margin:0 auto;padding:20px 20px 48px}
+.tabs{display:flex;gap:2px;flex-wrap:wrap;border-bottom:1px solid var(--line);margin-bottom:20px}
+.tabs button{border:0;background:transparent;color:var(--sub);padding:8px 14px;font-size:14px;cursor:pointer;
+  border-bottom:2px solid transparent;margin-bottom:-1px;border-radius:0}
+.tabs button:hover{color:var(--text)}
+.tabs button.on{color:var(--text);font-weight:600;border-bottom-color:#fd8c73}
+.card{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:16px;margin-bottom:16px}
+.card h2{font-size:14px;margin:0 0 2px;font-weight:600}
+.card .hint{margin:0 0 12px;font-size:12.5px;color:var(--sub)}
 .row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-button{border:1px solid var(--line);background:#fff;border-radius:7px;padding:6px 12px;font-size:13px;cursor:pointer}
-button:hover{border-color:#c3c9d4}
-button.pri{background:var(--pri);color:#fff;border-color:var(--pri)}
-button.dan{color:var(--bad)}
-button:disabled{opacity:.45;cursor:not-allowed}
-input,select,textarea{border:1px solid var(--line);border-radius:7px;padding:6px 9px;font-size:13px;font-family:inherit;background:#fff;color:var(--text)}
-textarea{width:100%;min-height:120px;resize:vertical}
-label{font-size:12px;color:var(--sub);display:block;margin-bottom:3px}
-.f{flex:1 1 150px;min-width:130px}
-table{width:100%;border-collapse:collapse;font-size:13px}
-th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:middle}
-th{color:var(--sub);font-weight:500;font-size:12px}
-.pill{font-size:11px;padding:1px 7px;border-radius:99px;border:1px solid var(--line);color:var(--sub)}
-.pill.on{color:var(--ok);border-color:#bbf7d0;background:#f0fdf4}
-.pill.off{color:var(--sub);background:#f3f4f6}
-.pill.warn{color:var(--warn);border-color:#fde68a;background:#fffbeb}
-pre{background:#0f172a;color:#e2e8f0;padding:10px 12px;border-radius:8px;overflow:auto;max-height:280px;font-size:12px;margin:0}
-.muted{color:var(--sub);font-size:12px}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:10px}
-.kv{font-size:12px;color:var(--sub)}
-.kv b{display:block;font-size:15px;color:var(--text);font-weight:600;margin-top:2px}
-.split{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-@media(max-width:760px){.split{grid-template-columns:1fr}}
-#toast{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;z-index:9}
-#toast div{background:#111827;color:#fff;padding:8px 12px;border-radius:8px;font-size:12px;max-width:340px}
-canvas#cap{background:#fff;border:1px solid var(--line);border-radius:8px;max-width:100%}
-.tabs{display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap}
-.tabs button.on{background:#eef2ff;border-color:#c7d2fe;color:#3730a3}
+button{border:1px solid var(--line);background:var(--card-2);color:var(--text);border-radius:6px;
+  padding:6px 14px;font-size:13px;font-weight:500;cursor:pointer}
+button:hover:not(:disabled){background:var(--pri-soft)}
+button.pri{background:#1f883d;border-color:rgba(31,35,40,.15);color:#fff}
+button.pri:hover:not(:disabled){background:#1a7f37}
+body.dark button.pri{background:#238636}
+body.dark button.pri:hover:not(:disabled){background:#2ea043}
+button.dan{color:var(--bad);background:var(--card)}
+button.dan:hover:not(:disabled){background:var(--bad-bg)}
+button:disabled{opacity:.5;cursor:not-allowed}
+button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{
+  outline:2px solid var(--pri);outline-offset:1px}
+input,select,textarea{border:1px solid var(--line);border-radius:6px;padding:7px 10px;font-size:13.5px;
+  font-family:inherit;background:var(--card);color:var(--text);width:100%}
+input:focus,select:focus,textarea:focus{border-color:var(--pri);outline:2px solid var(--pri-soft)}
+select{width:auto;min-width:180px}
+textarea{width:100%;min-height:180px;resize:vertical;line-height:1.7}
+label.check{display:flex;gap:8px;align-items:center;font-size:13.5px;font-weight:500;color:var(--text);margin:0;cursor:pointer}
+label.check input{width:auto;margin:0}
+.checks{display:flex;gap:18px;flex-wrap:wrap;padding:12px 0}
+label{font-size:12.5px;font-weight:600;color:var(--text);display:block;margin-bottom:4px}
+.f{flex:1 1 160px;min-width:140px}
+.f.wide{flex:1 1 100%}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th,td{text-align:left;padding:9px 10px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{color:var(--sub);font-weight:600;font-size:12px;background:var(--card-2)}
+tbody tr:hover{background:var(--card-2)}
+tbody tr:last-child td{border-bottom:0}
+.pill{display:inline-block;font-size:11.5px;font-weight:500;padding:1px 8px;border-radius:999px;
+  border:1px solid var(--line);color:var(--sub);white-space:nowrap}
+.pill.on{color:var(--ok);border-color:var(--ok-line);background:var(--ok-bg)}
+.pill.off{background:var(--card-2)}
+.pill.warn{color:var(--warn);border-color:var(--warn-line);background:var(--warn-bg)}
+pre{background:var(--code-bg);color:var(--code-text);border:1px solid var(--line);padding:14px;border-radius:6px;
+  overflow:auto;max-height:320px;font-size:12.5px;line-height:1.6;margin:0;
+  font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;white-space:pre-wrap;word-break:break-word}
+.muted{color:var(--sub);font-size:12.5px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0;margin-bottom:16px;
+  background:var(--card);border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.kv{padding:14px 16px;font-size:12.5px;color:var(--sub);border-right:1px solid var(--line)}
+.kv:last-child{border-right:0}
+.kv b{display:block;font-size:19px;color:var(--text);font-weight:600;margin-top:3px;word-break:break-all}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.split .card{margin-bottom:0}
+#toast{position:fixed;right:16px;bottom:16px;display:flex;flex-direction:column;gap:8px;z-index:50}
+#toast div{background:#1f2328;color:#fff;padding:10px 14px;border-radius:6px;font-size:13px;max-width:360px;
+  border:1px solid var(--line)}
+canvas#cap{background:#fff;border:1px solid var(--line);border-radius:6px;max-width:100%;width:100%;height:auto}
 section.pane{display:none}
 section.pane.on{display:block}
+.actgroup{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.actgroup+.actgroup{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}
+.themebtn{width:34px;height:32px;padding:0;display:grid;place-items:center}
+.themebtn svg{width:16px;height:16px}
+footer{max-width:1080px;margin:0 auto;padding:0 20px 24px;color:var(--sub);font-size:12px}
+@media(max-width:760px){
+  .hwrap{padding:10px 14px}.htitle p{display:none}
+  main{padding:14px 12px 40px}
+  .split{grid-template-columns:1fr}
+  .tabs{overflow-x:auto;flex-wrap:nowrap}
+  .tabs button{white-space:nowrap;padding:8px 11px}
+  .kv{border-right:0;border-bottom:1px solid var(--line)}
+  .kv:last-child{border-bottom:0}
+  table,thead,tbody,tr,td{display:block;width:100%}
+  thead{display:none}
+  tbody tr{border:1px solid var(--line);border-radius:6px;padding:6px 12px;margin-bottom:10px}
+  td{border:0;padding:5px 0}
+  select{width:100%}
+  .actgroup button{flex:1 1 42%}
+}
 </style>
 </head>
 <body>
 <header>
-  <h1>工学云助手</h1><span class="ver" id="ver"></span>
-  <span class="sp"></span>
-  <button onclick="loadAll()">刷新</button>
+  <div class="hwrap">
+    <div class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
+    <div class="htitle">
+      <h1>工学云助手</h1>
+      <p>多账号打卡 · 报告生成 · 本机控制台</p>
+    </div>
+    <span class="ver" id="ver"></span>
+    <span class="sp"></span>
+    <button class="themebtn" id="themeBtn" title="切换深色 / 浅色" aria-label="切换深色或浅色主题">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/></svg>
+    </button>
+    <button onclick="loadAll()">刷新</button>
+  </div>
 </header>
 <main>
-  <div class="tabs">
+  <nav class="tabs" aria-label="控制台页签">
     <button data-t="over" class="on" onclick="tab('over',this)">概览</button>
     <button data-t="acc" onclick="tab('acc',this)">账号</button>
     <button data-t="act" onclick="tab('act',this)">打卡与数据</button>
     <button data-t="rep" onclick="tab('rep',this)">报告</button>
     <button data-t="cap" onclick="tab('cap',this)">验证码</button>
+    <button data-t="auto" onclick="tab('auto',this)">自动任务</button>
     <button data-t="log" onclick="tab('log',this)">日志</button>
-  </div>
+  </nav>
 
   <section class="pane on" id="p-over">
     <div class="grid" id="stats"></div>
-    <div class="card"><h2>诊断</h2><div id="diag" class="muted">…</div></div>
+    <div class="card"><h2>诊断信息</h2><p class="hint">版本、验证码后端与配置路径。反馈问题时请先检查这里是否含个人信息。</p><pre id="diag">加载中…</pre></div>
   </section>
 
   <section class="pane" id="p-acc">
     <div class="card">
       <h2>账号列表</h2>
+      <p class="hint">密码只写不读，编辑时留空表示不修改；更换手机号或密码后旧登录态自动失效。</p>
       <table><thead><tr><th>代号</th><th>手机号</th><th>状态</th><th>地址</th><th>操作</th></tr></thead>
       <tbody id="accBody"></tbody></table>
-      <p class="muted">密码只写不读；留空表示不修改。</p>
     </div>
     <div class="card">
-      <h2>新增 / 编辑</h2>
+      <h2>新增 / 编辑账号</h2>
+      <p class="hint">地址与经纬度必须属于同一地点，并落在实习单位地理围栏内。</p>
       <div class="row">
-        <div class="f"><label>代号</label><input id="u_name" placeholder="user1"></div>
-        <div class="f"><label>手机号</label><input id="u_phone"></div>
-        <div class="f"><label>密码</label><input id="u_pwd" type="password" placeholder="留空不改"></div>
-      </div>
-      <div class="row" style="margin-top:10px">
-        <div class="f" style="flex:1 1 100%"><label>地址</label><input id="u_addr"></div>
-      </div>
-      <div class="row" style="margin-top:10px">
-        <div class="f"><label>纬度</label><input id="u_lat"></div>
-        <div class="f"><label>经度</label><input id="u_lng"></div>
-        <div class="f"><label>省</label><input id="u_prov"></div>
-        <div class="f"><label>市</label><input id="u_city"></div>
-      </div>
-      <div class="row" style="margin-top:10px">
-        <div class="f"><label>上班</label><input id="u_in" value="08:30"></div>
-        <div class="f"><label>下班</label><input id="u_out" value="17:30"></div>
-        <div class="f"><label>星期 1-7</label><input id="u_days" value="1,2,3,4,5,6,7"></div>
-        <div class="f"><label>滑块 x（可选）</label><input id="u_sx" placeholder="无 cv2 时手填"></div>
+        <div class="f"><label for="u_name">代号</label><input id="u_name" placeholder="user1" autocomplete="off"></div>
+        <div class="f"><label for="u_phone">手机号</label><input id="u_phone" inputmode="tel" autocomplete="off"></div>
+        <div class="f"><label for="u_pwd">密码</label><input id="u_pwd" type="password" placeholder="留空不改" autocomplete="new-password"></div>
       </div>
       <div class="row" style="margin-top:12px">
-        <button class="pri" onclick="saveUser()">保存</button>
-        <button onclick="resetForm()">清空</button>
+        <div class="f wide"><label for="u_addr">打卡地址</label><input id="u_addr" autocomplete="off"></div>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <div class="f"><label for="u_lat">纬度</label><input id="u_lat" inputmode="decimal"></div>
+        <div class="f"><label for="u_lng">经度</label><input id="u_lng" inputmode="decimal"></div>
+        <div class="f"><label for="u_prov">省</label><input id="u_prov"></div>
+        <div class="f"><label for="u_city">市</label><input id="u_city"></div>
+      </div>
+      <div class="row" style="margin-top:12px">
+        <div class="f"><label for="u_in">上班时间</label><input id="u_in" value="08:30"></div>
+        <div class="f"><label for="u_out">下班时间</label><input id="u_out" value="17:30"></div>
+        <div class="f"><label for="u_days">打卡星期（1=周一）</label><input id="u_days" value="1,2,3,4,5,6,7"></div>
+        <div class="f"><label for="u_sx">滑块 x（可选）</label><input id="u_sx" placeholder="无 cv2 时手填"></div>
+      </div>
+      <div class="row" style="margin-top:16px">
+        <button class="pri" onclick="saveUser()">保存账号</button>
+        <button onclick="resetForm()">清空表单</button>
       </div>
     </div>
   </section>
 
   <section class="pane" id="p-act">
     <div class="card">
-      <h2>操作</h2>
-      <div class="row">
-        <select id="act_user"></select>
+      <h2>打卡与数据</h2>
+      <p class="hint">先登录并核对数据，再执行打卡；不确定时先用「只判定不提交」预演。</p>
+      <div class="actgroup">
+        <select id="act_user" aria-label="选择账号"></select>
         <button onclick="doAct('login')">登录</button>
         <button onclick="doAct('data')">取数据</button>
         <button onclick="doAct('state')">今日状态</button>
-        <button onclick="doAct('addr')">地址</button>
-        <button onclick="doAct('syncaddr')">回填坐标</button>
+        <button onclick="doAct('addr')">查看地址</button>
+        <button onclick="doAct('syncaddr')">回填真实坐标</button>
       </div>
-      <div class="row" style="margin-top:10px">
-        <button onclick="doAct('in')">上班打卡</button>
-        <button onclick="doAct('out')">下班打卡</button>
+      <div class="actgroup">
+        <button class="pri" onclick="doAct('in')">上班打卡</button>
+        <button class="pri" onclick="doAct('out')">下班打卡</button>
         <button onclick="doAct('auto')">按排程判定</button>
         <button onclick="doAct('auto', true)">只判定不提交</button>
       </div>
-      <pre id="actOut" style="margin-top:12px">…</pre>
+      <pre id="actOut" style="margin-top:16px">执行结果会显示在这里。</pre>
     </div>
   </section>
 
   <section class="pane" id="p-rep">
     <div class="card">
       <h2>生成报告</h2>
+      <p class="hint">生成预览后可以先编辑正文，确认无误再提交。</p>
       <div class="row">
-        <select id="rep_user"></select>
-        <select id="rep_type">
+        <select id="rep_user" aria-label="选择账号"></select>
+        <select id="rep_type" aria-label="报告类型">
           <option value="week">周报</option><option value="day">日报</option><option value="month">月报</option>
         </select>
         <button onclick="genPaper()">生成预览</button>
-        <button class="pri" onclick="submitPaper()">提交</button>
+        <button class="pri" onclick="submitPaper()">提交报告</button>
       </div>
-      <div style="margin-top:10px"><textarea id="repText" placeholder="生成后可编辑再提交"></textarea></div>
-      <div class="muted" id="repMeta"></div>
+      <div style="margin-top:14px"><textarea id="repText" placeholder="点击「生成预览」后，正文会出现在这里，可直接编辑。"></textarea></div>
+      <div class="muted" id="repMeta" style="margin-top:8px"></div>
     </div>
   </section>
 
@@ -184,34 +264,86 @@ section.pane.on{display:block}
     <div class="split">
       <div class="card">
         <h2>离线识别</h2>
+        <p class="hint">上传验证码图片并填写词列表，本地识别点位。</p>
         <canvas id="cap" width="310" height="155"></canvas>
-        <div class="row" style="margin-top:10px">
-          <input type="file" id="capFile" accept="image/png,image/jpeg">
+        <div class="row" style="margin-top:12px">
+          <input type="file" id="capFile" accept="image/png,image/jpeg" aria-label="选择验证码图片">
         </div>
-        <div class="row" style="margin-top:8px">
+        <div class="row" style="margin-top:10px">
           <input id="capWords" class="f" placeholder="词列表，逗号分隔，如 河,报,拿">
-          <button class="pri" onclick="solveCap()">识别</button>
+          <button class="pri" onclick="solveCap()">开始识别</button>
         </div>
       </div>
       <div class="card">
-        <h2>结果</h2>
-        <pre id="capOut" style="margin:0">…</pre>
-        <div class="row" style="margin-top:10px">
-          <select id="capUser"></select>
+        <h2>识别结果</h2>
+        <p class="hint">也可以选账号从平台取一道题直接识别。</p>
+        <pre id="capOut">结果会显示在这里。</pre>
+        <div class="row" style="margin-top:12px">
+          <select id="capUser" aria-label="选择账号"></select>
           <button onclick="fetchCap()">从平台取题并识别</button>
         </div>
       </div>
     </div>
   </section>
 
+  <section class="pane" id="p-auto">
+    <div class="card">
+      <h2>自动任务</h2>
+      <p class="hint">输入运行天数，勾选要自动执行的项目。提交后立即开始按要求定时执行，到期自动停止；同一周期的报告只提交一次。</p>
+      <div class="row">
+        <div class="f"><label for="a_days">运行天数（从今天算起）</label><input id="a_days" type="number" min="1" max="365" value="30"></div>
+        <div class="f"><label for="a_time">报告提交时间</label><input id="a_time" type="time" value="18:30"></div>
+        <div class="f"><label for="a_weekday">周报提交日</label>
+          <select id="a_weekday">
+            <option value="1">星期一</option><option value="2">星期二</option>
+            <option value="3">星期三</option><option value="4">星期四</option>
+            <option value="5" selected>星期五</option><option value="6">星期六</option>
+            <option value="7">星期日</option>
+          </select>
+        </div>
+      </div>
+      <div class="checks">
+        <label class="check"><input type="checkbox" id="a_in" checked>上班打卡</label>
+        <label class="check"><input type="checkbox" id="a_out" checked>下班打卡</label>
+        <label class="check"><input type="checkbox" id="a_day">日报</label>
+        <label class="check"><input type="checkbox" id="a_week" checked>周报</label>
+        <label class="check"><input type="checkbox" id="a_month" checked>月报</label>
+      </div>
+      <p class="muted">月报在每月最后一天提交；打卡时间与星期仍按各账号的作息设置。执行期间请保持本控制台或 exe 窗口打开；关机或关窗口期间不会执行，重新打开后会自动继续。</p>
+      <div class="row" style="margin-top:12px">
+        <button class="pri" onclick="saveAutomation(true)">保存并开启</button>
+        <button onclick="saveAutomation(false)">关闭自动任务</button>
+      </div>
+      <div class="muted" id="a_status" style="margin-top:10px"></div>
+    </div>
+  </section>
+
   <section class="pane" id="p-log">
-    <div class="card"><h2>运行日志（最近 200 行）</h2><pre id="logBox">…</pre></div>
+    <div class="card">
+      <h2>运行日志</h2>
+      <p class="hint">最近 200 行，每 5 秒自动刷新。日志可能含手机号与地址，请勿直接外发。</p>
+      <pre id="logBox">加载中…</pre>
+    </div>
   </section>
 </main>
+<footer>本机控制台 · 仅通过带令牌链接访问 · 请勿分享访问链接</footer>
 <div id="toast"></div>
 <script>
 const $ = id => document.getElementById(id);
 let OV = {};
+function initTheme(){
+  try{
+    const saved = localStorage.getItem('gxy-theme');
+    if(saved === 'dark' || (!saved && window.matchMedia('(prefers-color-scheme: dark)').matches)){
+      document.body.classList.add('dark');
+    }
+  }catch(e){}
+}
+$('themeBtn').addEventListener('click', ()=>{
+  const dark = document.body.classList.toggle('dark');
+  try{ localStorage.setItem('gxy-theme', dark ? 'dark' : 'light'); }catch(e){}
+});
+initTheme();
 function toast(m){const d=document.createElement('div');d.textContent=m;$('toast').appendChild(d);setTimeout(()=>d.remove(),3500)}
 async function api(path, body){
   const r = await fetch(path, body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json','X-GXY-Request':'1'},body:JSON.stringify(body||{})});
@@ -225,6 +357,7 @@ function tab(name, btn){
   $('p-'+name).classList.add('on');
   document.querySelectorAll('.tabs button').forEach(b=>b.classList.remove('on'));
   btn.classList.add('on');
+  if(name==='log') loadLog();
 }
 function el(tag, text, cls){
   const n=document.createElement(tag);
@@ -237,23 +370,25 @@ async function loadAll(){
   $('ver').textContent = 'v' + (OV.version||'');
   const users = OV.users||[];
   const on = users.filter(u=>u.enabled).length;
+  const logged = users.filter(u=>u.logged).length;
   const stats=$('stats'); stats.replaceChildren();
-  [['版本', OV.version||'-'],
-   ['账号', users.length + ' 个 / 启用 ' + on],
-   ['配置', OV.config_path||'-'],
+  [['当前版本', OV.version||'-'],
+   ['账号总数', users.length + ' 个'],
+   ['已启用 / 已登录', on + ' / ' + logged],
    ['验证码后端', (OV.backends||[]).join(' + ')||'无']].forEach(x=>{
-    const card=el('div', x[0], 'card kv'); card.style.margin='0';
+    const card=el('div', x[0], 'kv');
     card.appendChild(el('b', String(x[1]))); stats.appendChild(card);
   });
   $('diag').textContent = JSON.stringify(OV.diag||{}, null, 2);
   ['act_user','rep_user','capUser'].forEach(id=>{
-    const sel=$(id); sel.replaceChildren();
+    const sel=$(id); const prev=sel.value; sel.replaceChildren();
     if(!users.length){ sel.appendChild(new Option('无账号','')); return; }
     users.forEach(u=>sel.appendChild(new Option(u.name + ' · ' + (u.phone||'-'), u.name)));
+    if(prev && users.some(u=>u.name===prev)) sel.value=prev;
   });
   const body=$('accBody'); body.replaceChildren();
   if(!users.length){
-    const tr=el('tr'); const td=el('td','暂无账号','muted'); td.colSpan=5;
+    const tr=el('tr'); const td=el('td','暂无账号，先在下方新增一个。','muted'); td.colSpan=5;
     tr.appendChild(td); body.appendChild(tr);
   }
   users.forEach(u=>{
@@ -282,6 +417,18 @@ async function loadAll(){
     tr.appendChild(ops);
     body.appendChild(tr);
   });
+  const au = OV.automation || {};
+  $('a_days').value = au.days || 30;
+  $('a_time').value = au.report_time || '18:30';
+  $('a_weekday').value = String(au.weekly_day || 5);
+  $('a_in').checked = au.punch_in !== false;
+  $('a_out').checked = au.punch_out !== false;
+  $('a_day').checked = !!au.daily_report;
+  $('a_week').checked = au.weekly_report !== false;
+  $('a_month').checked = au.monthly_report !== false;
+  $('a_status').textContent = au.enable
+    ? ('已开启：' + au.start_date + ' 至 ' + au.end_date + '，共 ' + au.days + ' 天')
+    : '当前未开启';
   loadLog();
 }
 function editUser(name){
@@ -292,6 +439,7 @@ function editUser(name){
   $('u_in').value=u.in_time||'08:30'; $('u_out').value=u.out_time||'17:30';
   $('u_days').value=(u.days||[1,2,3,4,5,6,7]).join(','); $('u_sx').value=u.slider_x||'';
   tab('acc', document.querySelector('.tabs button[data-t="acc"]'));
+  $('u_name').focus();
 }
 function resetForm(){['u_name','u_phone','u_pwd','u_addr','u_lat','u_lng','u_prov','u_city','u_sx'].forEach(i=>$(i).value='')}
 async function saveUser(){
@@ -304,37 +452,40 @@ async function saveUser(){
   };
   if(!body.name){ toast('代号必填'); return }
   const r = await api('/api/user/save', body);
-  toast(r.ok ? '已保存' : ('失败: '+(r.error||'')));
-  if(r.ok){ loadAll() }
+  toast(r.ok ? '账号已保存' : ('保存失败: '+(r.error||'')));
+  if(r.ok){ $('u_pwd').value=''; loadAll() }
 }
 async function toggleUser(name, cur){
   const r = await api('/api/user/toggle', {name, enabled: !cur});
-  toast(r.ok ? '已切换' : ('失败: '+(r.error||''))); loadAll();
+  toast(r.ok ? '状态已切换' : ('切换失败: '+(r.error||''))); loadAll();
 }
 async function delUser(name){
-  if(!confirm('删除账号 '+name+' ?')) return;
+  if(!confirm('确定删除账号 '+name+' 吗？此操作不可恢复。')) return;
   const r = await api('/api/user/delete', {name});
-  toast(r.ok ? '已删除' : ('失败: '+(r.error||''))); loadAll();
+  toast(r.ok ? '账号已删除' : ('删除失败: '+(r.error||''))); loadAll();
 }
 async function doAct(action, dry){
-  const name = $('act_user').value; if(!name){ toast('先选账号'); return }
-  $('actOut').textContent = '执行中…';
+  const name = $('act_user').value; if(!name){ toast('请先选择账号'); return }
+  $('actOut').textContent = '执行中，请稍候…';
   const r = await api('/api/action', {name, action, dry: !!dry});
-  $('actOut').textContent = (r.ok?'':'[FAIL] '+(r.error||'')+'\n') + (r.text||'');
+  $('actOut').textContent = (r.ok?'':'[失败] '+(r.error||'')+'\n') + (r.text||'（无输出）');
   loadAll();
 }
 async function genPaper(){
   const name=$('rep_user').value, rtype=$('rep_type').value;
-  if(!name){ toast('先选账号'); return }
+  if(!name){ toast('请先选择账号'); return }
+  $('repMeta').textContent = '生成中…';
   const r = await api('/api/paper', {name, rtype});
-  if(!r.ok){ toast('失败: '+(r.error||'')); return }
-  $('repText').value = r.text||''; $('repMeta').textContent = JSON.stringify(r.meta||{});
+  if(!r.ok){ toast('生成失败: '+(r.error||'')); $('repMeta').textContent=''; return }
+  $('repText').value = r.text||'';
+  $('repMeta').textContent = '共 ' + ($('repText').value.length) + ' 字 · ' + JSON.stringify(r.meta||{});
 }
 async function submitPaper(){
   const name=$('rep_user').value, rtype=$('rep_type').value, text=$('repText').value;
-  if(!name || !text.trim()){ toast('先生成内容'); return }
+  if(!name || !text.trim()){ toast('请先生成报告内容'); return }
+  if(!confirm('确定提交这份报告吗？')) return;
   const r = await api('/api/paper/submit', {name, rtype, content: text});
-  toast(r.ok ? '提交成功' : ('提交失败: '+(r.error||'')));
+  toast(r.ok ? '报告提交成功' : ('提交失败: '+(r.error||'')));
   if(r.text) $('repMeta').textContent = r.text;
 }
 $('capFile').addEventListener('change', e=>{
@@ -347,22 +498,41 @@ function capB64(){
   const c = $('cap'); return c.toDataURL('image/png').split(',')[1];
 }
 async function solveCap(){
-  const words = $('capWords').value.trim(); if(!words){ toast('填词列表'); return }
+  const words = $('capWords').value.trim(); if(!words){ toast('请填写词列表'); return }
   $('capOut').textContent='识别中…';
   const r = await api('/api/captcha/solve', {image: capB64(), words});
   $('capOut').textContent = JSON.stringify(r, null, 2);
 }
 async function fetchCap(){
-  const name = $('capUser').value; if(!name){ toast('先选账号'); return }
+  const name = $('capUser').value; if(!name){ toast('请先选择账号'); return }
   $('capOut').textContent='取题中…';
   const r = await api('/api/captcha/fetch', {name});
   $('capOut').textContent = JSON.stringify(r, null, 2);
   if(r.image){ const img = new Image(); img.onload=()=>{const c=$('cap'),x=c.getContext('2d');x.clearRect(0,0,310,155);x.drawImage(img,0,0,310,155)}; img.src='data:image/png;base64,'+r.image; }
   if(r.words) $('capWords').value = (r.words||[]).join(',');
 }
+async function saveAutomation(enable){
+  const body = {
+    enable: !!enable,
+    days: parseInt($('a_days').value, 10),
+    punch_in: $('a_in').checked,
+    punch_out: $('a_out').checked,
+    daily_report: $('a_day').checked,
+    weekly_report: $('a_week').checked,
+    monthly_report: $('a_month').checked,
+    report_time: $('a_time').value || '18:30',
+    weekly_day: parseInt($('a_weekday').value, 10)
+  };
+  if(enable && !(body.punch_in || body.punch_out || body.daily_report || body.weekly_report || body.monthly_report)){
+    toast('至少勾选一项'); return;
+  }
+  const r = await api('/api/automation/save', body);
+  toast(r.ok ? (enable ? '已提交，开始定时执行' : '自动任务已关闭') : ('保存失败: ' + (r.error || '')));
+  loadAll();
+}
 async function loadLog(){
   const r = await api('/api/log?n=200');
-  $('logBox').textContent = r.text||'（空）';
+  $('logBox').textContent = r.text||'（暂无日志）';
 }
 loadAll();
 setInterval(()=>{ if($('p-log').classList.contains('on')) loadLog() }, 5000);
@@ -435,6 +605,7 @@ def overview():
     if sc.get("ddddocr_error"):
         diag["ddddocr_error"] = sc["ddddocr_error"]
     return {"ok": True, "version": A.VERSION, "users": _mask_users(c), "backends": sc.get("backends"),
+            "automation": A.automation_cfg(c),
             "config_path": A.CFG_PATH, "diag": diag, "contact": A.MAIL, "group": A.GROUP}
 
 
@@ -637,6 +808,102 @@ def tail_log(n=200):
         return {"ok": False, "error": str(e)}
 
 
+
+
+# ---------------------------------------------------------- automation worker
+_auto_thread = None
+_auto_thread_lock = threading.Lock()
+
+
+def _automation_worker():
+    """Run the submitted automation schedule while the console is open.
+
+    Uses the same single-instance lock as the CLI daemon: if a daemon
+    process already holds it, that process is executing the schedule
+    (it reloads config every minute) and this worker just waits.
+    """
+    try:
+        while True:
+            c = _cfg()
+            auto = A.automation_cfg(c)
+            if not auto.get("enable"):
+                break
+            if not A.M._acquire_daemon_lock():
+                time.sleep(30)
+                continue
+            try:
+                A.apply_cfg(c)
+                current = A.M.users(None)
+                if A.automation_tick(current, stop_when_disabled=True) is False:
+                    break
+            except Exception as e:
+                A.M.log("automation worker error: %s: %s" % (type(e).__name__, e))
+            time.sleep(30)
+    finally:
+        try:
+            A.M._release_daemon_lock()
+        except Exception:
+            pass
+
+
+def ensure_automation_worker():
+    global _auto_thread
+    with _auto_thread_lock:
+        if _auto_thread is not None and _auto_thread.is_alive():
+            return True
+        _auto_thread = threading.Thread(target=_automation_worker, daemon=True,
+                                        name="gxy-automation")
+        _auto_thread.start()
+        return True
+
+def validate_automation(body):
+    """Return normalized automation settings or raise ValueError."""
+    enable = bool(body.get("enable"))
+    try:
+        days = int(body.get("days"))
+    except Exception:
+        raise ValueError("天数必须是 1-365 的整数")
+    if not 1 <= days <= 365:
+        raise ValueError("天数必须是 1-365 的整数")
+    flags = {k: bool(body.get(k)) for k in
+             ("punch_in", "punch_out", "daily_report", "weekly_report", "monthly_report")}
+    if enable and not any(flags.values()):
+        raise ValueError("至少勾选一项")
+    report_time = str(body.get("report_time") or "18:30")
+    parts = report_time.split(":")
+    try:
+        h, m = int(parts[0]), int(parts[1])
+        if len(parts) != 2 or not (0 <= h <= 23 and 0 <= m <= 59):
+            raise ValueError
+    except Exception:
+        raise ValueError("报告时间格式应为 HH:MM")
+    try:
+        weekly_day = int(body.get("weekly_day") or 5)
+    except Exception:
+        raise ValueError("周报提交日必须是 1-7")
+    if not 1 <= weekly_day <= 7:
+        raise ValueError("周报提交日必须是 1-7")
+    return enable, days, flags, "%02d:%02d" % (h, m), weekly_day
+
+
+def automation_save(body):
+    try:
+        enable, days, flags, report_time, weekly_day = validate_automation(body)
+    except ValueError as e:
+        return {"ok": False, "error": str(e)}
+    c = _cfg()
+    if enable:
+        auto = A.set_automation(c, days, report_time=report_time,
+                                weekly_day=weekly_day, **flags)
+    else:
+        auto = A.automation_cfg(c)
+        auto["enable"] = False
+        c["automation"] = auto
+    A.save_cfg(c)
+    A.apply_cfg(c)
+    started = ensure_automation_worker() if enable else False
+    return {"ok": True, "automation": auto, "worker_started": started}
+
 POST = {
     "/api/user/save": user_save,
     "/api/user/delete": user_delete,
@@ -646,6 +913,7 @@ POST = {
     "/api/paper/submit": paper_submit,
     "/api/captcha/solve": cap_solve,
     "/api/captcha/fetch": cap_fetch,
+    "/api/automation/save": automation_save,
 }
 
 
@@ -838,6 +1106,11 @@ def make_server(host="127.0.0.1", port=8765, token=None):
 
 
 def serve(host="127.0.0.1", port=8765, token=None):
+    try:
+        if A.automation_cfg(_cfg()).get("enable"):
+            ensure_automation_worker()
+    except Exception:
+        pass
     httpd, auth_token = make_server(host, port, token=token)
     actual_port = httpd.server_address[1]
     display_host = "127.0.0.1" if host in ("0.0.0.0", "") else host

@@ -483,7 +483,7 @@ def _release_daemon_lock():
         _daemon_lock_fh = None
 
 
-def daemon(us, reload_users=None):
+def daemon(us, reload_users=None, tick=None):
     if not _acquire_daemon_lock():
         log("daemon already running, refusing to start a second instance")
         return False
@@ -504,9 +504,14 @@ def daemon(us, reload_users=None):
                 if len(current) != last_count:
                     log("daemon active users: %d" % len(current))
                     last_count = len(current)
-                for u in current:
-                    run_for_user(u, "auto")
-                    time.sleep(random.uniform(1.0, 3.0))
+                if tick is not None:
+                    if tick(current) is False:
+                        log("daemon stop")
+                        return True
+                else:
+                    for u in current:
+                        run_for_user(u, "auto")
+                        time.sleep(random.uniform(1.0, 3.0))
             time.sleep(20)
     finally:
         _release_daemon_lock()

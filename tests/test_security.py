@@ -198,3 +198,148 @@ class WebServerIntegrationTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ConsolePanelTest(unittest.TestCase):
+    def _feed(self, answers):
+        it = iter(answers)
+        return lambda prompt="": next(it)
+
+    def test_ask_time_retries_until_valid(self):
+        import app as A
+        from unittest import mock
+        with mock.patch("builtins.input", self._feed(["25:99", "8:5"])):
+            self.assertEqual(A.ask_time("上班", "08:30"), "08:05")
+
+    def test_ask_days_validates_range(self):
+        import app as A
+        from unittest import mock
+        with mock.patch("builtins.input", self._feed(["1,9", "1,2,3,4,5"])):
+            self.assertEqual(A.ask_days([1]), [1, 2, 3, 4, 5])
+
+    def test_ask_int_validates(self):
+        import app as A
+        from unittest import mock
+        with mock.patch("builtins.input", self._feed(["abc", "999", "5"])):
+            self.assertEqual(A.ask_int("浮动", 5, 0, 120), 5)
+
+    def test_mask_phone(self):
+        import app as A
+        self.assertEqual(A.mask_phone("138" + "00000001"), "138****0001")
+        self.assertEqual(A.mask_phone(""), "-")
+
+    def test_print_menu_groups_and_diag(self):
+        import app as A
+        import io
+        from contextlib import redirect_stdout
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            A.print_menu({"users": [], "ai": {}})
+        text = buf.getvalue()
+        for needle in ("账号与数据", "打卡", "报告", "系统", "13", "自检诊断", "退出"):
+            self.assertIn(needle, text)
+
+    def test_cleanup_cancel_keeps_files(self):
+        import app as A
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            old = A.BASE
+            A.BASE = d
+            try:
+                path = os.path.join(d, "state.json")
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write("{}")
+                with mock.patch("builtins.input", return_value="n"):
+                    A.cleanup(ask_confirm=True)
+                self.assertTrue(os.path.exists(path))
+            finally:
+                A.BASE = old
+
+
+class AutomationTest(unittest.TestCase):
+    def test_window_from_days(self):
+        import app as A
+        import datetime
+        c = {}
+        auto = A.set_automation(c, 30, today=datetime.date(2026, 12, 27))
+        self.assertEqual(auto["start_date"], "2026-12-27")
+        self.assertEqual(auto["end_date"], "2027-01-25")
+        self.assertTrue(A.automation_active(auto, datetime.date(2027, 1, 25)))
+        self.assertFalse(A.automation_active(auto, datetime.date(2027, 1, 26)))
+
+    def test_report_due_weekly_and_monthly(self):
+        import app as A
+        import datetime
+        auto = dict(A.AUTO_TPL, enable=True, daily_report=False,
+                    weekly_report=True, monthly_report=True,
+                    report_time="18:30", weekly_day=5)
+        friday = datetime.datetime(2026, 12, 25, 19, 0)  # Friday
+        self.assertEqual([t for t, _ in A.report_due(auto, friday)], ["week"])
+        before = datetime.datetime(2026, 12, 25, 18, 0)
+        self.assertEqual(A.report_due(auto, before), [])
+        month_end = datetime.datetime(2026, 12, 31, 19, 0)
+        self.assertIn("month", [t for t, _ in A.report_due(auto, month_end)])
+
+    def test_submit_once_per_period(self):
+        import app as A
+        import datetime
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            old = A.AUTO_STATE_PATH
+            A.AUTO_STATE_PATH = os.path.join(d, "automation_state.json")
+            try:
+                auto = dict(A.AUTO_TPL, enable=True, weekly_report=True,
+                            monthly_report=False, daily_report=False,
+                            report_time="18:30", weekly_day=5)
+                user = {"name": "u1", "phone": "138" + "00000001"}
+                now = datetime.datetime(2026, 12, 25, 19, 0)
+                with mock.patch.object(A.M, "session", return_value={"token": "t", "userId": 1}), \
+                     mock.patch.object(A.M, "ensure_plan", return_value="p"), \
+                     mock.patch.object(A.M, "do_paper", return_value=True) as submit:
+                    self.assertEqual(A.submit_auto_reports([user], auto, now), 1)
+                    self.assertEqual(A.submit_auto_reports([user], auto, now), 0)
+                    self.assertEqual(submit.call_count, 1)
+            finally:
+                A.AUTO_STATE_PATH = old
+
+    def test_validate_automation(self):
+        import web_server as W
+        ok = W.validate_automation({"enable": True, "days": 30, "punch_in": True,
+                                    "report_time": "18:30", "weekly_day": 5})
+        self.assertEqual(ok[1], 30)
+        for bad in ({"enable": True, "days": 0, "punch_in": True},
+                    {"enable": True, "days": 30},
+                    {"enable": True, "days": 30, "punch_in": True,
+                     "report_time": "99:99"},
+                    {"enable": True, "days": 30, "punch_in": True,
+                     "weekly_day": 8}):
+            with self.assertRaises(ValueError):
+                W.validate_automation(bad)
+
+
+class AutomationSubmitTest(unittest.TestCase):
+    def test_web_submit_saves_and_starts_worker(self):
+        import app as A
+        import web_server as W
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            old = A.CFG_PATH
+            A.CFG_PATH = os.path.join(d, "config.json")
+            try:
+                with open(A.CFG_PATH, "w", encoding="utf-8") as f:
+                    json.dump({"users": [], "ai": {}}, f)
+                with mock.patch.object(W, "ensure_automation_worker",
+                                       return_value=True) as start:
+                    r = W.automation_save({
+                        "enable": True, "days": 30, "punch_in": True,
+                        "punch_out": True, "weekly_report": True,
+                        "monthly_report": True, "report_time": "18:30",
+                        "weekly_day": 5})
+                self.assertTrue(r["ok"])
+                self.assertTrue(r["worker_started"])
+                start.assert_called_once()
+                saved = json.load(open(A.CFG_PATH, encoding="utf-8"))
+                self.assertTrue(saved["automation"]["enable"])
+                self.assertEqual(saved["automation"]["days"], 30)
+            finally:
+                A.CFG_PATH = old
