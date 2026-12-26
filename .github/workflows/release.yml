@@ -1,14 +1,17 @@
 name: Build release exe
 
-# 在 Windows runner 上构建精简版 exe，同步 release/ 元数据，
-# 提交回 main，并发布/更新 GitHub Release（标题：工学云 / 蘑菇丁 助手 v<版本>）。
-# 版本号取自 app.py 的 VERSION。发新版时改 VERSION 后在 Actions 页手动运行本工作流即可。
+# 在 Windows runner 上构建精简版 exe（内置 ddddocr 检测+OCR，不打包 OpenCV），
+# 同步 release/ 元数据，提交回 main，并发布/更新 GitHub Release
+# （标题：工学云 / 蘑菇丁 助手 v<版本>）。版本号取自 app.py 的 VERSION。
+# 发新版时改 VERSION 后在 Actions 页手动运行本工作流即可；
+# 构建细节在 scripts/build_exe.py，改构建参数不用改本文件。
 on:
   push:
     branches: [main]
     paths:
       - ".github/workflows/release.yml"
       - "scripts/update_release_meta.py"
+      - "scripts/build_exe.py"
   workflow_dispatch:
 
 permissions:
@@ -29,7 +32,9 @@ jobs:
           python-version: "3.12"
 
       - name: Install build deps
-        run: python -m pip install --upgrade pyinstaller pycryptodome
+        run: |
+          python -m pip install --upgrade pyinstaller pycryptodome numpy pillow onnxruntime
+          python -m pip install --upgrade --no-deps "ddddocr>=1.6,<1.7"
 
       - name: Run tests
         run: |
@@ -37,14 +42,7 @@ jobs:
           python pii_scan.py --tree
 
       - name: Build lite exe
-        run: >
-          python -m PyInstaller --noconfirm --clean --onefile --console
-          --name gongxueyun_lite
-          --exclude-module cv2 --exclude-module numpy --exclude-module PIL
-          --exclude-module ddddocr --exclude-module onnxruntime --exclude-module scipy
-          --exclude-module tkinter --exclude-module matplotlib --exclude-module PyQt5
-          --hidden-import Crypto.Cipher.AES --hidden-import Crypto.Util.Padding
-          app.py
+        run: python scripts/build_exe.py
 
       - name: Smoke test exe
         shell: pwsh
@@ -52,7 +50,10 @@ jobs:
           $out = "0" | .\dist\gongxueyun_lite.exe | Out-String
           Write-Host $out
           if ($out -notmatch "工学云 / 蘑菇丁 助手") { throw "title not found in exe output" }
-          if ($LASTEXITCODE -ne 0) { throw "exe exited with $LASTEXITCODE" }
+          $diag = .\dist\gongxueyun_lite.exe diag | Out-String
+          Write-Host $diag
+          if ($diag -notmatch "ddddocr detect ok") { throw "ddddocr backend not working in exe" }
+          if ($diag -notmatch "backends\s+ddddocr") { throw "ddddocr backend not listed" }
 
       - name: Sync release metadata
         id: meta
