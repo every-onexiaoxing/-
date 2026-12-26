@@ -952,7 +952,7 @@ def print_menu(c):
     total, enabled, logged = account_summary(c)
     ai_on = bool((c.get("ai") or {}).get("enable"))
     hr("=")
-    out("工学云 / 蘑菇丁助手  v%s" % VERSION)
+    out("工学云 / 蘑菇丁 助手  v%s" % VERSION)
     out("账号 %d 个（启用 %d，已登录 %d）   AI 报告 %s   %s" % (
         total, enabled, logged, "开" if ai_on else "关",
         time.strftime("%Y-%m-%d %H:%M")))

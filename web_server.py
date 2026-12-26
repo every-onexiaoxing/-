@@ -42,7 +42,7 @@ PAGE = r"""
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>工学云助手 · 控制台</title>
+<title>工学云 / 蘑菇丁 助手 · 控制台</title>
 <style>
 :root{
   --bg:#f6f8fa; --card:#ffffff; --card-2:#f6f8fa; --line:#d0d7de;
@@ -157,7 +157,7 @@ footer{max-width:1080px;margin:0 auto;padding:0 20px 24px;color:var(--sub);font-
   <div class="hwrap">
     <div class="logo" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></div>
     <div class="htitle">
-      <h1>工学云助手</h1>
+      <h1>工学云 / 蘑菇丁 助手</h1>
       <p>多账号打卡 · 报告生成 · 本机控制台</p>
     </div>
     <span class="ver" id="ver"></span>
