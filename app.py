@@ -75,7 +75,7 @@ AUTO_TPL = {
 }
 AUTO_STATE_PATH = os.path.join(BASE, "automation_state.json")
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 GROUP = "https://t.me/xiaotd123456"
 MAIL = "velmablack871106@outlook.com"
 
@@ -835,7 +835,7 @@ def diag():
     out("frozen   %s" % FROZEN)
     out("base      %s" % BASE)
     out("python    %s" % sys.version.split()[0])
-    mods = ["cv2", "numpy", "PIL", "ddddocr", "onnxruntime", "Crypto"]
+    mods = ["numpy", "PIL", "onnxruntime", "Crypto"]
     for m in mods:
         try:
             mod = __import__(m)
@@ -844,16 +844,17 @@ def diag():
             out("  %-12s FAIL %s" % (m, e))
     try:
         import captcha_solver as CS
-        out("  captcha_solver ok, fonts=%d" % len(CS.FONTS))
-        for f in CS.FONTS:
-            out("    %s %s" % (os.path.exists(f), f))
-        d = CS.det()
-        import numpy as np
-        img = np.full((155, 310, 3), 255, dtype=np.uint8)
-        r = d.detection(img)
-        out("  ddddocr detect ok, boxes=%s" % (len(r.get("boxes") or []) if isinstance(r, dict) else r))
+        import ddddocr
+        out("  ddddocr      %s (det+ocr, no cv2)" % getattr(ddddocr, "__version__", "ok"))
+        import io
+        from PIL import Image
+        buf = io.BytesIO()
+        Image.new("RGB", (310, 155), (255, 255, 255)).save(buf, format="PNG")
+        r = CS.det().detection(buf.getvalue())
+        out("  ddddocr detect ok, boxes=%s" % (len(r) if isinstance(r, list) else r))
+        out("  ddddocr ocr ok, text=%r" % CS.ocr().classification(buf.getvalue()))
     except Exception as e:
-        out("  ddddocr backend off: %s" % type(e).__name__)
+        out("  ddddocr backend off: %s: %s" % (type(e).__name__, e))
         try:
             import captcha_stdlib as CL
             out("  captcha_stdlib ok (pure stdlib fallback, solve=%s)" % hasattr(CL, "solve"))

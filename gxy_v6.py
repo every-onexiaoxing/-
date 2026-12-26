@@ -56,32 +56,87 @@ def post(path, body, token=None, uid=None, rolekey=None, sg=None, timeout=15):
         return {"_raw": txt}
 
 
-def solve_slider(jigsaw_b64, bg_b64):
+def _edge_map(gray):
+    """Sobel 梯度幅值，替代 cv2.Canny 做滑块边缘匹配。"""
+    import numpy as np
+    gx = np.zeros_like(gray)
+    gy = np.zeros_like(gray)
+    gx[:, 1:-1] = gray[:, 2:] - gray[:, :-2]
+    gy[1:-1, :] = gray[2:, :] - gray[:-2, :]
+    return np.hypot(gx, gy)
 
-    import base64, struct
+
+def _ncc_match(bg, tpl):
+    """归一化互相关模板匹配（FFT 卷积 + 积分图），返回 (x, y, score)。"""
+    import numpy as np
+    H, W = bg.shape
+    h, w = tpl.shape
+    if h > H or w > W:
+        return None
+    t = tpl - tpl.mean()
+    t_norm = np.sqrt((t * t).sum())
+    if t_norm == 0:
+        return None
+    fh, fw = H + h, W + w
+    corr = np.fft.irfft2(
+        np.fft.rfft2(bg, (fh, fw)) * np.fft.rfft2(t[::-1, ::-1], (fh, fw)),
+        (fh, fw))[h - 1:H, w - 1:W]
+
+    def integral(a):
+        return np.pad(a.cumsum(0).cumsum(1), ((1, 0), (1, 0)))
+
+    s1 = integral(bg)
+    s2 = integral(bg * bg)
+    n = float(h * w)
+    local_sum = s1[h:, w:] - s1[:-h, w:] - s1[h:, :-w] + s1[:-h, :-w]
+    local_sq = s2[h:, w:] - s2[:-h, w:] - s2[h:, :-w] + s2[:-h, :-w]
+    var = np.maximum(local_sq - local_sum * local_sum / n, 0.0)
+    denom = np.sqrt(var) * t_norm
+    score = np.divide(corr, denom, out=np.zeros_like(corr), where=denom > 0)
+    y, x = np.unravel_index(int(np.argmax(score)), score.shape)
+    return int(x), int(y), float(score[y, x])
+
+
+def solve_slider(jigsaw_b64, bg_b64):
+    """滑块缺口定位：PIL 解码 + 边缘归一化互相关，不依赖 OpenCV。
+
+    exe 已打包 numpy/Pillow，登录滑块可自动识别；依赖缺失时返回 None，
+    由调用方回落到手动输入 slider_x。
+    """
+    import base64, io, struct
     try:
-        import cv2, numpy as np
+        import numpy as np
+        from PIL import Image
     except Exception:
         return None
-
-    t = cv2.imdecode(np.frombuffer(base64.b64decode(jigsaw_b64), np.uint8), cv2.IMREAD_ANYCOLOR)
-    b = cv2.imdecode(np.frombuffer(base64.b64decode(bg_b64), np.uint8), cv2.IMREAD_ANYCOLOR)
-    bt = cv2.Canny(b, 100, 200)
-    tt = cv2.Canny(t, 100, 200)
-    bt = cv2.cvtColor(bt, cv2.COLOR_GRAY2RGB)
-    tt = cv2.cvtColor(tt, cv2.COLOR_GRAY2RGB)
-    res = cv2.matchTemplate(bt, tt, cv2.TM_CCOEFF_NORMED)
-    _, _, _, max_loc = cv2.minMaxLoc(res)
-    h, w = tt.shape[:2]
-
+    try:
+        tpl_img = Image.open(io.BytesIO(base64.b64decode(jigsaw_b64))).convert("RGBA")
+        bg_img = Image.open(io.BytesIO(base64.b64decode(bg_b64))).convert("RGB")
+    except Exception:
+        return None
+    alpha = np.asarray(tpl_img)[:, :, 3]
+    ys, xs = np.where(alpha > 10)
+    off_x = 0
+    if len(xs) and (xs.max() - xs.min() + 1 < tpl_img.width or
+                    ys.max() - ys.min() + 1 < tpl_img.height):
+        off_x = int(xs.min())
+        tpl_img = tpl_img.crop((int(xs.min()), int(ys.min()),
+                                int(xs.max()) + 1, int(ys.max()) + 1))
+    tpl = _edge_map(np.asarray(tpl_img.convert("L"), dtype=np.float64))
+    bg = _edge_map(np.asarray(bg_img.convert("L"), dtype=np.float64))
+    hit = _ncc_match(bg, tpl)
+    if hit is None:
+        return None
+    x, _y, _score = hit
     raw = base64.b64decode(jigsaw_b64)
-    png_w = struct.unpack(">I", raw[16:20])[0] if raw[:8] == b"\x89PNG\r\n\x1a\n" else w
-    dist = round((max_loc[0] + (max_loc[0] + w)) / 2 - png_w / 2, 1)
+    png_w = struct.unpack(">I", raw[16:20])[0] if raw[:8] == b"\x89PNG\r\n\x1a\n" else tpl_img.width
+    dist = round(float(x - off_x), 1)  # 与旧版公式等价：max_loc + w/2 - png_w/2，w==png_w
     return json.dumps({"x": dist, "y": 5}, separators=(",", ":"))
+
 
 def _ask_slider():
     import sys
-    msg = ("cv2 not available: open the slider image, read the gap x in pixels "
+    msg = ("slider auto-solve unavailable: open the slider image, read the gap x in pixels "
            "(image width 310), or put captcha.slider_x into config.json")
     if not sys.stdin or not sys.stdin.isatty():
         raise RuntimeError(msg)
@@ -255,6 +310,8 @@ def clock_captcha(token, uid, plan_id, rolekey="student"):
         return None
     if d.get("jigsawImageBase64"):
         point = solve_slider(d["jigsawImageBase64"], d["originalImageBase64"])
+        if point is None:
+            raise RuntimeError("slider auto-solve failed (numpy/Pillow missing)")
         return {"type": "blockPuzzle", "secretKey": sk, "token": tk,
                 "pointJson": aes_b64(point, sk.encode()), "point": point}
     if d.get("wordList"):

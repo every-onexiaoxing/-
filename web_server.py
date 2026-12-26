@@ -212,7 +212,7 @@ footer{max-width:1080px;margin:0 auto;padding:0 20px 24px;color:var(--sub);font-
         <div class="f"><label for="u_in">上班时间</label><input id="u_in" value="08:30"></div>
         <div class="f"><label for="u_out">下班时间</label><input id="u_out" value="17:30"></div>
         <div class="f"><label for="u_days">打卡星期（1=周一）</label><input id="u_days" value="1,2,3,4,5,6,7"></div>
-        <div class="f"><label for="u_sx">滑块 x（可选）</label><input id="u_sx" placeholder="无 cv2 时手填"></div>
+        <div class="f"><label for="u_sx">滑块 x（可选）</label><input id="u_sx" placeholder="留空自动识别"></div>
       </div>
       <div class="row" style="margin-top:16px">
         <button class="pri" onclick="saveUser()">保存账号</button>

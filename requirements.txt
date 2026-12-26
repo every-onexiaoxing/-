@@ -1,5 +1,7 @@
 pycryptodome>=3.19
-opencv-python>=4.8
 numpy>=1.24
 pillow>=10.0
-ddddocr>=1.4.11
+onnxruntime>=1.16
+# ddddocr 本体（检测+OCR）；其声明依赖含 opencv，但本项目用 PIL/numpy 垫片替代，
+# 构建 exe 时请用 pip install --no-deps ddddocr 避免拉入 OpenCV
+ddddocr>=1.6,<1.7

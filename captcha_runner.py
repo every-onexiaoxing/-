@@ -2,7 +2,8 @@
 # -*- coding: utf-8 -*-
 """Unified click-word captcha pipeline.
 
-Backends are tried in order: ddddocr (full build) then captcha_stdlib (pure stdlib).
+Backends are tried in order: ddddocr (detection + OCR classification,
+bundled in the exe, no OpenCV needed) then captcha_stdlib (pure stdlib).
 Every attempt is bounded, clamped and returns a structured result so callers
 (console, web panel, mgd_auto.solve_captcha) never have to parse exceptions.
 """
@@ -19,10 +20,9 @@ IMG_H = 155
 def backends():
     out = []
     try:
-        import cv2  # noqa: F401
-        import numpy  # noqa: F401
-        import ddddocr  # noqa: F401
-        out.append("ddddocr")
+        import captcha_solver as CS
+        if CS.available():
+            out.append("ddddocr")
     except Exception:
         pass
     try:
@@ -55,12 +55,13 @@ def _norm_words(words):
 
 
 def _via_ddddocr(b64, words):
+    import io
     import captcha_solver as CS
-    import numpy as np
-    import cv2
+    from PIL import Image
     raw = base64.b64decode(b64)
-    img = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
-    if img is None:
+    try:
+        img = Image.open(io.BytesIO(raw)).convert("RGB")
+    except Exception:
         raise RuntimeError("image decode failed")
     pts, cands, detail = CS.solve(img, words)
     if not pts:
@@ -151,7 +152,7 @@ def selftest():
         info["stdlib_error"] = "%s: %s" % (type(e).__name__, e)
     try:
         import captcha_solver as CS
-        info["ddddocr_fonts"] = len(getattr(CS, "FONTS", []) or [])
+        info["ddddocr_available"] = CS.available()
     except Exception as e:
         info["ddddocr_error"] = "%s: %s" % (type(e).__name__, e)
     return info

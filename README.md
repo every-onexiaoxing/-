@@ -3,7 +3,7 @@
 多账号打卡 + 上下班排程 + 周报/日报/月报自动生成，支持接入 OpenAI 兼容大模型。
 两种形态：**源码直跑**（Python）与 **单文件 exe**（免安装，双击即用）。
 
-当前版本 **v1.3.0**（源码与 release 目录的 exe 同步，exe 由 GitHub Actions 在 Windows 上构建）
+当前版本 **v1.4.0**（源码；release exe 由 GitHub Actions 在 Windows 上构建后同步）
 
 ---
 
@@ -27,7 +27,7 @@
 
 ### A. 直接用 exe（Windows x64，推荐）
 
-1. 下载 [`release/gongxueyun_lite.exe`](release/gongxueyun_lite.exe)（10.50 MB）与 [`release/config.json`](release/config.json)，放同一目录
+1. 下载 [`release/gongxueyun_lite.exe`](release/gongxueyun_lite.exe)（12.58 MB）与 [`release/config.json`](release/config.json)，放同一目录
 2. 双击 exe 进菜单 → `8 账号管理` → `1 新增账号`（手机号、密码、打卡地址、经纬度、上下班时间）
 3. 菜单 `1 登录`，再 `2 获取数据` 核对计划与岗位
 4. 菜单 `3 自动打卡` → `4 常驻守护`，或挂系统计划任务
@@ -39,7 +39,7 @@ certutil -hashfile gongxueyun_lite.exe SHA256
 ```
 
 期望值见 [`release/SHA256SUMS.txt`](release/SHA256SUMS.txt)：
-`347ff153925d3a7981153d778912d786d134316ea4ff385464c1936bda6cb171`
+`274e7fddabc61bb61d28bc49f586815f441e7bd9795ed90793f8e80706b16ca9`
 
 ### B. 源码运行
 
@@ -49,7 +49,7 @@ python app.py            # 菜单
 python app.py auto       # 命令行
 ```
 
-Python 3.9+。`ddddocr` 只在走 ddddocr 验证码后端时才用到；缺失时自动降级到纯标准库后端。
+Python 3.10+。验证码识别用 [ddddocr](https://github.com/sml2h3/ddddocr)（检测+OCR）；缺失时自动降级到纯标准库后端。
 
 ---
 
@@ -58,13 +58,13 @@ Python 3.9+。`ddddocr` 只在走 ddddocr 验证码后端时才用到；缺失�
 | 项目 | 精简版 | 完整版 |
 |---|---|---|
 | 文件 | `release/gongxueyun_lite.exe` | `gongxueyun.exe`（本地包 `gongxueyun_exe.zip`） |
-| 体积 | 11,005,541 B（10.50 MB） | 173,444,659 B（165 MB） |
-| 验证码 | `captcha_stdlib` 纯标准库 | `ddddocr` + 多尺度模板 |
-| 依赖 | 无（内置 Python 运行时 + pycryptodome） | 无（额外内置 cv2 / numpy / Pillow / onnxruntime） |
-| 识别率 | 中等，偶尔需换题重试 | 高 |
+| 体积 | 13,238,337 B（12.63 MB） | 173,444,659 B（165 MB） |
+| 验证码 | `ddddocr` 检测+OCR（内置模型） | 同左（另含 OpenCV） |
+| 依赖 | 无（内置 Python + ddddocr 模型 + onnxruntime + numpy + Pillow） | 无（额外内置 cv2） |
+| 识别率 | 高 | 高 |
 | 登录 / 打卡 / 报告 / AI | 一致 | 一致 |
 
-完整版超出 GitHub 单文件 100 MB 上限，所以仓库只放精简版；完整版走本地包分发，或用第六节的命令自行重建。
+精简版不打包 OpenCV 和 ddddocr 的 beta 模型（54 MB），体积控制在 GitHub 单文件 100 MB 上限内，仓库与 Release 直接分发。
 
 ---
 
@@ -183,32 +183,18 @@ schtasks /create /tn gxy_out /tr "D:\gxy\gongxueyun.exe auto" /sc daily /st 17:3
 
 ## 六、构建 exe
 
-Windows 上双击或运行 `build_exe.bat` 构建精简版，`build_exe.bat full` 构建完整版，
-产物在 `dist\`，脚本会打印 SHA256。手动构建命令如下：
+Windows 上双击或运行 `build_exe.bat`，或任意平台：
 
 ```bash
-pip install -r requirements.txt pyinstaller
+pip install pyinstaller pycryptodome numpy pillow onnxruntime
+pip install --no-deps "ddddocr>=1.6,<1.7"   # --no-deps 避免拉入 OpenCV
+python scripts/build_exe.py
 ```
 
-精简版（10.5 MB，约 17 秒）：
-
-```bash
-pyinstaller --onefile --console --name gongxueyun_lite ^
-  --exclude-module cv2 --exclude-module numpy --exclude-module PIL ^
-  --exclude-module ddddocr --exclude-module onnxruntime --exclude-module scipy ^
-  --exclude-module tkinter --exclude-module matplotlib --exclude-module PyQt5 ^
-  --hidden-import Crypto.Cipher.AES --hidden-import Crypto.Util.Padding app.py
-```
-
-完整版（165 MB，约 50 秒）：
-
-```bash
-pyinstaller --onefile --console --name gongxueyun ^
-  --collect-all ddddocr --collect-all onnxruntime --collect-all cv2 ^
-  --hidden-import Crypto.Cipher.AES --hidden-import Crypto.Util.Padding ^
-  --exclude-module tkinter --exclude-module matplotlib --exclude-module PyQt5 ^
-  --exclude-module scipy app.py
-```
+产物在 `dist\gongxueyun_lite.exe`。体积优化：只带 ddddocr 的检测模型
+`common_det.onnx` 与 OCR 模型 `common_old.onnx`，不带 54 MB 的 beta 模型；
+不打包 OpenCV（ddddocr 检测内部的 imdecode/resize 由 PIL/numpy 垫片提供，
+滑块匹配走 numpy 边缘互相关）。
 
 ---
 
@@ -245,7 +231,7 @@ app.py               入口：菜单 + 命令行，读写 config.json
 mgd_auto.py          主控：会话、排程、打卡、验证码链路、报告调度
 gxy_v6.py            协议层：AES-128-ECB、sign、登录、打卡、报告、问卷
 report_gen.py        周/日/月报生成（模板 + LLM + 问卷填空）
-captcha_solver.py    ddddocr 点选识别（需 cv2 / numpy / Pillow）
+captcha_solver.py    ddddocr 点选识别（检测+OCR，无 OpenCV）
 captcha_stdlib.py    纯标准库验证码识别（PNG 解码 + TTF 光栅化 + IoU 匹配）
 captcha_click.py     简化识别 + 手工坐标兜底
 release/             精简版 exe、配置模板、使用说明、SHA256
@@ -270,7 +256,7 @@ config.example.json  配置模板（不含真实地址）
 | `500 考勤失败` | 坐标不在企业围栏内，或 address 与坐标不是同一地点；跑 `syncaddr` 回填 |
 | `请下载最新版本APP` | 实际是 v5 接口已废弃，程序固定走 `/attendence/clock/v6/save`；看到这句说明请求打到了旧端点 |
 | daemon 空转 | 账号被 pause 改成了 `enabled: false`；`app.py enable --user 手机号` 恢复，`run.log` 里有 `[audit]` 记录 |
-| 精简版验证码连错 | 识别率有限，换完整版重试 |
+| 验证码连错 | 等冷却结束重试；`diag` 看 ddddocr 后端是否正常 |
 | 杀软报毒 | PyInstaller 单文件常见误报，加白即可 |
 
 ---
@@ -347,18 +333,18 @@ POST /api/captcha/fetch       {name}                   取题并识别
 
 所有写操作串行加锁；异常统一返回 `{"ok":false,"error":"..."}`，不会把栈抛给前端。
 
-## 十四、验证码模块（v1.2.0）
+## 十四、验证码模块（v1.4.0）
 
 `captcha_runner.py` 是唯一入口，控制台、Web、打卡链路共用：
 
 | 能力 | 行为 |
 |---|---|
-| 后端顺序 | `ddddocr` → `captcha_stdlib`，缺 cv2 自动跳过前者 |
+| 后端顺序 | `ddddocr`（检测+OCR 多旋转打分+全排列指派）→ `captcha_stdlib` 纯标准库兜底 |
 | 边界钳制 | 点位夹到 310×155 内并取整 |
 | 数量校验 | 命中点数必须等于词数，否则判失败并带原因 |
 | 阈值 | 仅对 ddddocr 生效（`captcha.min_score`） |
 | 结构化返回 | `ok / points / score / backend / ms / error` |
-| 滑块兜底 | 无 cv2 时读 `captcha.slider_x`，或终端交互输入像素值 |
+| 滑块 | numpy 边缘归一化互相关自动定位（exe 内置）；失败时读 `captcha.slider_x` 或终端输入 |
 
 ```bash
 python app.py captcha --image a.png --words 河,报,拿     # 单次输出
