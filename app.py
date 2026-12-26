@@ -8,6 +8,7 @@ import os
 import sys
 import time
 import datetime
+import getpass
 
 FROZEN = getattr(sys, "frozen", False)
 BASE = os.path.dirname(sys.executable) if FROZEN else os.path.dirname(os.path.abspath(__file__))
@@ -23,6 +24,7 @@ import report_gen as RG
 
 M.STATE_PATH = os.path.join(BASE, "state.json")
 M.LOG_PATH = os.path.join(BASE, "run.log")
+M.DAEMON_LOCK_PATH = os.path.join(BASE, "daemon.lock")
 
 USER_TPL = {
     "name": "user1",
@@ -57,7 +59,7 @@ USER_TPL = {
 
 AI_TPL = {"enable": False, "url": "", "key": "", "model": "gpt-4o-mini", "temperature": 0.8}
 
-VERSION = "1.2.0"
+VERSION = "1.2.1"
 GROUP = "https://t.me/xiaotd123456"
 MAIL = "velmablack871106@outlook.com"
 
@@ -78,7 +80,8 @@ def load_cfg():
         out("[i] 已生成配置: %s" % CFG_PATH)
         return c
     try:
-        c = json.load(open(CFG_PATH, encoding="utf-8"))
+        with open(CFG_PATH, encoding="utf-8") as f:
+            c = json.load(f)
     except Exception as e:
         out("[!] 配置读取失败 %s，使用内存模板" % e)
         return {"users": [], "ai": json.loads(json.dumps(AI_TPL))}
@@ -88,8 +91,7 @@ def load_cfg():
 
 
 def save_cfg(c):
-    with open(CFG_PATH, "w", encoding="utf-8") as f:
-        json.dump(c, f, ensure_ascii=False, indent=2)
+    M.atomic_write_json(CFG_PATH, c)
 
 
 def apply_cfg(c):
@@ -225,7 +227,17 @@ def do_punch(us, mode="auto", dry=False):
 
 
 def do_daemon(us):
-    M.daemon(us)
+    # Preserve a --user selection across reloads; with no initial selection,
+    # follow whatever accounts are enabled in the current config.
+    selected = {M.state_key(u) for u in us}
+    def reload_users():
+        c = load_cfg()
+        apply_cfg(c)
+        current = M.users(None)
+        if selected:
+            current = [u for u in current if M.state_key(u) in selected]
+        return current
+    return M.daemon(us, reload_users=reload_users)
 
 
 # ---------------------------------------------------------------- report
@@ -268,9 +280,13 @@ def ask(prompt, default=""):
 def edit_user(u):
     u["name"] = ask("代号", u.get("name") or "user1")
     u["phone"] = ask("手机号", u.get("phone", ""))
-    pwd = input("密码(回车不改): ").strip()
+    try:
+        pwd = getpass.getpass("密码(回车不改): ").strip()
+    except (EOFError, KeyboardInterrupt):
+        pwd = ""
     if pwd:
         u["password"] = pwd
+        M.clear_session(u)
     loc = u.setdefault("location", {})
     loc["address"] = ask("打卡地址(显示用)", loc.get("address", ""))
     loc["latitude"] = ask("纬度", loc.get("latitude", ""))
@@ -349,7 +365,10 @@ def menu_ai(c):
     out("兼容 OpenAI 的 /chat/completions 接口，url 填到 /v1 这一层")
     out("例: https://api.openai.com/v1   或   https://xxx.cn/v1")
     ai["url"] = ask("base url", ai.get("url", ""))
-    key = input("api key(回车不改): ").strip()
+    try:
+        key = getpass.getpass("api key(回车不改): ").strip()
+    except (EOFError, KeyboardInterrupt):
+        key = ""
     if key:
         ai["key"] = key
     ai["model"] = ask("模型名", ai.get("model", "gpt-4o-mini"))
@@ -363,6 +382,7 @@ def audit(u, val, src="cli"):
     try:
         with open(M.LOG_PATH, "a", encoding="utf-8") as f:
             f.write("[%s] %s\n" % (time.strftime("%m-%d %H:%M:%S"), line))
+        M._chmod_private(M.LOG_PATH)
     except Exception:
         pass
     out("  " + line)
@@ -512,17 +532,15 @@ def diag():
     hr("=")
 
 
-def web_console(host="127.0.0.1", port=8765):
+def web_console(host="127.0.0.1", port=8765, token=None):
     try:
         import web_server
     except Exception as e:
         out("[!] web module missing: %s" % e)
         return
-    out("[i] starting local web console: http://%s:%d/" % (host, port))
     out("[i] Ctrl+C to stop")
-    web_console_last = None
     try:
-        web_server.serve(host, port)
+        web_server.serve(host, port, token=token)
     except KeyboardInterrupt:
         out("\n[i] web console stopped")
     except Exception as e:
@@ -651,6 +669,9 @@ def main():
     ap.add_argument("--words", default=None)
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--web-token", default=None,
+                    help="required when --host is not a loopback address; "
+                         "prefer the GXY_WEB_TOKEN environment variable")
     a = ap.parse_args()
 
     c = load_cfg()
@@ -669,7 +690,7 @@ def main():
         return
 
     if a.cmd == "web":
-        web_console(a.host, a.port)
+        web_console(a.host, a.port, token=a.web_token)
         return
 
     us = pick_users(M.users(None), a.user)
@@ -681,6 +702,11 @@ def main():
         return
     if a.cmd == "clean":
         cleanup()
+        return
+    if a.cmd == "daemon":
+        if not us:
+            out("[i] no enabled account yet; daemon will reload config every minute")
+        do_daemon(us)
         return
     if not us:
         out("[!] 没有启用账号（config.json 里 enabled / --user）")
@@ -702,11 +728,6 @@ def main():
                 out("[!!] %s: %s" % (type(e).__name__, e))
     elif a.cmd in ("in", "out", "auto"):
         do_punch(us, a.cmd, a.dry)
-    elif a.cmd == "daemon":
-        if not us:
-            out("[!] no enabled account - daemon would idle. flip one on:  app.py enable --user user1")
-            return
-        do_daemon(us)
     elif a.cmd == "data":
         do_data(us)
     elif a.cmd == "addr":

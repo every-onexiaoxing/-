@@ -128,7 +128,9 @@ def main():
     cmd = sys.argv[1] if len(sys.argv) > 1 else "solve"
     s = json.load(open("session.json", encoding="utf-8"))
     T, U, R = s["token"], s["userId"], s.get("roleKey", "student")
-    P = sys.argv[2] if len(sys.argv) > 2 else "9adda5570b77f1d5e71a17a74e1c7c1b"
+    P = sys.argv[2] if len(sys.argv) > 2 else ""
+    if not P:
+        raise SystemExit("usage: pass planId as the second argument")
 
     if cmd == "get":
         print(json.dumps(get_challenge(T, U, P, R), ensure_ascii=False, indent=2))

@@ -194,6 +194,8 @@ def crack(token, uid, plan_id, rolekey="student", tries=8, verbose=True):
 
 if __name__ == "__main__":
     s = json.load(open("session.json", encoding="utf-8"))
-    P = sys.argv[1] if len(sys.argv) > 1 else "9adda5570b77f1d5e71a17a74e1c7c1b"
+    P = sys.argv[1] if len(sys.argv) > 1 else ""
+    if not P:
+        raise SystemExit("usage: pass planId as the first argument")
     out = crack(s["token"], s["userId"], P, s.get("roleKey", "student"))
     print("\nRESULT:", json.dumps(out, ensure_ascii=False)[:600] if out else "all failed")

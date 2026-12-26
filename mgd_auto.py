@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
-import argparse, json, os, sys, time, base64, random, re, datetime
+import argparse, json, os, sys, time, base64, random, re, datetime, tempfile
 
 import gxy_v6 as G
 
@@ -43,20 +43,66 @@ USERS = [
 
 STATE_PATH = "state.json"
 LOG_PATH = "mgd_auto.log"
+DAEMON_LOCK_PATH = "daemon.lock"
 COOLDOWN_SEC = 900
+_daemon_lock_fh = None
+
+
+def _chmod_private(path):
+    try:
+        os.chmod(path, 0o600)
+    except Exception:
+        pass
+
+
+def atomic_write_json(path, obj):
+    """Write JSON atomically with owner-only permissions where supported."""
+    directory = os.path.dirname(os.path.abspath(path))
+    os.makedirs(directory, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".tmp-", suffix=".json", dir=directory)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(obj, f, ensure_ascii=False, indent=2)
+            f.write("\n")
+            f.flush()
+            os.fsync(f.fileno())
+        _chmod_private(tmp)
+        os.replace(tmp, path)
+        _chmod_private(path)
+    finally:
+        try:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        except Exception:
+            pass
+
+
+def state_key(u):
+    """Bind cached state to the account identity, not the editable alias."""
+    phone = str((u or {}).get("phone") or "").strip()
+    if phone:
+        return "phone:" + phone
+    return "name:" + str((u or {}).get("name") or "")
 
 
 def load_state():
     if not os.path.exists(STATE_PATH):
         return {"sessions": {}, "cooldown": {}, "plan": {}}
     try:
-        return json.load(open(STATE_PATH, encoding="utf-8"))
+        with open(STATE_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            raise ValueError("state is not an object")
+        data.setdefault("sessions", {})
+        data.setdefault("cooldown", {})
+        data.setdefault("plan", {})
+        return data
     except Exception:
         return {"sessions": {}, "cooldown": {}, "plan": {}}
 
 
 def save_state(st):
-    json.dump(st, open(STATE_PATH, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    atomic_write_json(STATE_PATH, st)
 
 
 def log(msg, who=""):
@@ -65,6 +111,7 @@ def log(msg, who=""):
     print(line)
     with open(LOG_PATH, "a", encoding="utf-8") as f:
         f.write(line + "\n")
+    _chmod_private(LOG_PATH)
 
 
 def users(only=None):
@@ -90,8 +137,11 @@ def users(only=None):
 
 
 def sess_get(u):
-    st = load_state().get("sessions", {}).get(u["name"])
+    st = load_state().get("sessions", {}).get(state_key(u))
     if not st:
+        return None
+    phone = str(u.get("phone") or "").strip()
+    if phone and str(st.get("_phone") or "") != phone:
         return None
     if st.get("expiredTime") and st["expiredTime"] / 1000 < time.time() + 300:
         return None
@@ -100,24 +150,34 @@ def sess_get(u):
 
 def sess_set(u, s):
     st = load_state()
-    st.setdefault("sessions", {})[u["name"]] = s
+    saved = dict(s)
+    saved["_phone"] = str(u.get("phone") or "").strip()
+    saved["_name"] = u.get("name")
+    st.setdefault("sessions", {})[state_key(u)] = saved
     save_state(st)
+
+
+def clear_session(u):
+    st = load_state()
+    sessions = st.setdefault("sessions", {})
+    if sessions.pop(state_key(u), None) is not None:
+        save_state(st)
 
 
 def plan_get(u):
     if u.get("planId"):
         return u["planId"]
-    return load_state().get("plan", {}).get(u["name"], "")
+    return load_state().get("plan", {}).get(state_key(u), "")
 
 
 def plan_set(u, pid):
     st = load_state()
-    st.setdefault("plan", {})[u["name"]] = pid
+    st.setdefault("plan", {})[state_key(u)] = pid
     save_state(st)
 
 
 def cooldown_left(u):
-    ts = load_state().get("cooldown", {}).get(u["name"])
+    ts = load_state().get("cooldown", {}).get(state_key(u))
     if not ts:
         return 0
     return max(0, int(ts + COOLDOWN_SEC - time.time()))
@@ -125,7 +185,7 @@ def cooldown_left(u):
 
 def set_cooldown(u):
     st = load_state()
-    st.setdefault("cooldown", {})[u["name"]] = int(time.time())
+    st.setdefault("cooldown", {})[state_key(u)] = int(time.time())
     save_state(st)
 
 
@@ -382,23 +442,74 @@ def run_for_user(u, action, **kw):
         return False
 
 
-def daemon(us):
-    log("daemon start, %d user(s)" % len(us))
-    for u in us:
-        sc = u["schedule"]
-        log("  %-10s %-13s in %s(%+d) out %s(%+d) dow %s"
-            % (u["name"], u["phone"], sc.get("in_time"), sc.get("in_jitter_min", 0),
-               sc.get("out_time"), sc.get("out_jitter_min", 0),
-               "".join(str(x) for x in sc.get("days", [1, 2, 3, 4, 5, 6, 7]))))
-    last_min = None
-    while True:
-        now = time.strftime("%H:%M")
-        if now != last_min:
-            last_min = now
-            for u in us:
-                run_for_user(u, "auto")
-                time.sleep(random.uniform(1.0, 3.0))
-        time.sleep(20)
+def _acquire_daemon_lock():
+    global _daemon_lock_fh
+    if _daemon_lock_fh is not None:
+        return True
+    fh = open(DAEMON_LOCK_PATH, "a+", encoding="utf-8")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            fh.seek(0)
+            msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except Exception:
+        fh.close()
+        return False
+    _chmod_private(DAEMON_LOCK_PATH)
+    _daemon_lock_fh = fh
+    return True
+
+
+def _release_daemon_lock():
+    global _daemon_lock_fh
+    if _daemon_lock_fh is None:
+        return
+    try:
+        if os.name == "nt":
+            import msvcrt
+            _daemon_lock_fh.seek(0)
+            msvcrt.locking(_daemon_lock_fh.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(_daemon_lock_fh.fileno(), fcntl.LOCK_UN)
+    except Exception:
+        pass
+    try:
+        _daemon_lock_fh.close()
+    finally:
+        _daemon_lock_fh = None
+
+
+def daemon(us, reload_users=None):
+    if not _acquire_daemon_lock():
+        log("daemon already running, refusing to start a second instance")
+        return False
+    try:
+        log("daemon start, %d user(s); config is reloaded every minute" % len(us))
+        last_min = None
+        last_count = None
+        while True:
+            now = time.strftime("%H:%M")
+            if now != last_min:
+                last_min = now
+                try:
+                    current = reload_users() if reload_users else users(None)
+                except Exception as e:
+                    log("config reload failed, skipping this minute: %s: %s"
+                        % (type(e).__name__, e))
+                    current = []
+                if len(current) != last_count:
+                    log("daemon active users: %d" % len(current))
+                    last_count = len(current)
+                for u in current:
+                    run_for_user(u, "auto")
+                    time.sleep(random.uniform(1.0, 3.0))
+            time.sleep(20)
+    finally:
+        _release_daemon_lock()
 
 
 def test_captcha(image, words):

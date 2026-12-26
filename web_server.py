@@ -10,6 +10,8 @@ Pure stdlib. Serves one HTML page and a small JSON API. Binds 127.0.0.1 by defau
 
 import argparse
 import base64
+import hmac
+import secrets
 import io
 import json
 import os
@@ -30,6 +32,9 @@ import mgd_auto as M
 import report_gen as RG
 
 LOCK = threading.Lock()
+AUTH_TOKEN = ""
+MAX_BODY_BYTES = 5 * 1024 * 1024
+LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 PAGE = r"""<!doctype html>
 <html lang="zh-CN">
@@ -209,7 +214,7 @@ const $ = id => document.getElementById(id);
 let OV = {};
 function toast(m){const d=document.createElement('div');d.textContent=m;$('toast').appendChild(d);setTimeout(()=>d.remove(),3500)}
 async function api(path, body){
-  const r = await fetch(path, body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});
+  const r = await fetch(path, body===undefined?{cache:'no-store'}:{method:'POST',headers:{'Content-Type':'application/json','X-GXY-Request':'1'},body:JSON.stringify(body||{})});
   const t = await r.text();
   let j; try{ j=JSON.parse(t) }catch(e){ j={ok:false,error:t.slice(0,300)} }
   if(!r.ok && j.ok===undefined) j={ok:false,error:'HTTP '+r.status};
@@ -221,31 +226,62 @@ function tab(name, btn){
   document.querySelectorAll('.tabs button').forEach(b=>b.classList.remove('on'));
   btn.classList.add('on');
 }
+function el(tag, text, cls){
+  const n=document.createElement(tag);
+  if(text!==undefined) n.textContent=text;
+  if(cls) n.className=cls;
+  return n;
+}
 async function loadAll(){
   OV = await api('/api/overview');
   $('ver').textContent = 'v' + (OV.version||'');
   const users = OV.users||[];
   const on = users.filter(u=>u.enabled).length;
-  $('stats').innerHTML = [
-    ['版本', OV.version||'-'],
-    ['账号', users.length + ' 个 / 启用 ' + on],
-    ['配置', OV.config_path||'-'],
-    ['验证码后端', (OV.backends||[]).join(' + ')||'无'],
-  ].map(x=>`<div class="card kv" style="margin:0">${x[0]}<b>${x[1]}</b></div>`).join('');
+  const stats=$('stats'); stats.replaceChildren();
+  [['版本', OV.version||'-'],
+   ['账号', users.length + ' 个 / 启用 ' + on],
+   ['配置', OV.config_path||'-'],
+   ['验证码后端', (OV.backends||[]).join(' + ')||'无']].forEach(x=>{
+    const card=el('div', x[0], 'card kv'); card.style.margin='0';
+    card.appendChild(el('b', String(x[1]))); stats.appendChild(card);
+  });
   $('diag').textContent = JSON.stringify(OV.diag||{}, null, 2);
-  const opts = users.map(u=>`<option value="${u.name}">${u.name} · ${u.phone||'-'}</option>`).join('');
-  ['act_user','rep_user','capUser'].forEach(id=>{$(id).innerHTML = opts || '<option value="">无账号</option>'});
-  $('accBody').innerHTML = users.map(u=>`<tr>
-    <td>${u.name}</td><td>${u.phone||'-'}</td>
-    <td><span class="pill ${u.enabled?'on':'off'}">${u.enabled?'启用':'停用'}</span>
-        <span class="pill ${u.logged?'on':'off'}">${u.logged?'已登录':'未登录'}</span>
-        ${u.cooldown?`<span class="pill warn">冷却 ${u.cooldown}s</span>`:''}</td>
-    <td class="muted">${(u.address||'-').slice(0,26)}</td>
-    <td>
-      <button onclick="toggleUser('${u.name}',${u.enabled?1:0})">${u.enabled?'停用':'启用'}</button>
-      <button onclick="editUser('${u.name}')">编辑</button>
-      <button class="dan" onclick="delUser('${u.name}')">删除</button>
-    </td></tr>`).join('') || '<tr><td colspan="5" class="muted">暂无账号</td></tr>';
+  ['act_user','rep_user','capUser'].forEach(id=>{
+    const sel=$(id); sel.replaceChildren();
+    if(!users.length){ sel.appendChild(new Option('无账号','')); return; }
+    users.forEach(u=>sel.appendChild(new Option(u.name + ' · ' + (u.phone||'-'), u.name)));
+  });
+  const body=$('accBody'); body.replaceChildren();
+  if(!users.length){
+    const tr=el('tr'); const td=el('td','暂无账号','muted'); td.colSpan=5;
+    tr.appendChild(td); body.appendChild(tr);
+  }
+  users.forEach(u=>{
+    const tr=el('tr');
+    tr.appendChild(el('td', u.name||''));
+    tr.appendChild(el('td', u.phone||'-'));
+    const status=el('td');
+    status.appendChild(el('span', u.enabled?'启用':'停用', 'pill '+(u.enabled?'on':'off')));
+    status.appendChild(document.createTextNode(' '));
+    status.appendChild(el('span', u.logged?'已登录':'未登录', 'pill '+(u.logged?'on':'off')));
+    if(u.cooldown){
+      status.appendChild(document.createTextNode(' '));
+      status.appendChild(el('span', '冷却 '+u.cooldown+'s', 'pill warn'));
+    }
+    tr.appendChild(status);
+    tr.appendChild(el('td', (u.address||'-').slice(0,26), 'muted'));
+    const ops=el('td');
+    const toggle=el('button', u.enabled?'停用':'启用');
+    toggle.addEventListener('click', ()=>toggleUser(u.name, u.enabled?1:0));
+    const edit=el('button', '编辑');
+    edit.addEventListener('click', ()=>editUser(u.name));
+    const del=el('button', '删除', 'dan');
+    del.addEventListener('click', ()=>delUser(u.name));
+    ops.append(toggle, document.createTextNode(' '), edit,
+               document.createTextNode(' '), del);
+    tr.appendChild(ops);
+    body.appendChild(tr);
+  });
   loadLog();
 }
 function editUser(name){
@@ -367,10 +403,13 @@ def _mask_users(c):
     for u in c.get("users", []):
         loc = u.get("location") or {}
         sch = u.get("schedule") or {}
-        s = sess.get(u.get("name")) or {}
+        key = M.state_key(u)
+        s = sess.get(key) or {}
+        if str(s.get("_phone") or "") != str(u.get("phone") or "").strip():
+            s = {}
         left = 0
-        if cool.get(u.get("name")):
-            left = max(0, int(cool[u["name"]] + M.COOLDOWN_SEC - now))
+        if cool.get(key):
+            left = max(0, int(cool[key] + M.COOLDOWN_SEC - now))
         out.append({
             "name": u.get("name"), "phone": u.get("phone"), "enabled": bool(u.get("enabled")),
             "logged": bool(s and s.get("token")), "cooldown": left,
@@ -435,6 +474,7 @@ def user_save(p):
         u["phone"] = str(p.get("phone") or "").strip()
     if p.get("password"):
         u["password"] = str(p.get("password"))
+        M.clear_session(u)
     loc = u.setdefault("location", {})
     for k_cfg, k_p in (("address", "address"), ("latitude", "latitude"), ("longitude", "longitude"),
                        ("province", "province"), ("city", "city")):
@@ -609,28 +649,119 @@ POST = {
 }
 
 
+
+def _is_loopback(host):
+    return str(host or "").strip().lower() in LOOPBACK_HOSTS
+
+
+def _parse_host_header(value):
+    value = str(value or "").strip()
+    if not value or any(c in value for c in " \t\r\n/\\@"):
+        return None, None
+    try:
+        parsed = urllib.parse.urlsplit("//" + value)
+        return (parsed.hostname or "").lower(), parsed.port
+    except Exception:
+        return None, None
+
+
+def valid_host_header(value, bind_host, bind_port):
+    host, port = _parse_host_header(value)
+    if not host:
+        return False
+    if port is not None and int(port) != int(bind_port):
+        return False
+    if _is_loopback(bind_host):
+        return host in LOOPBACK_HOSTS
+    return host == str(bind_host).strip().lower()
+
+
+def valid_origin(origin, host_header):
+    if not origin:
+        return True
+    try:
+        parsed = urllib.parse.urlsplit(origin)
+    except Exception:
+        return False
+    return parsed.scheme == "http" and parsed.netloc.lower() == str(host_header or "").strip().lower()
+
+
+def token_matches(candidate):
+    return bool(AUTH_TOKEN and candidate
+                and hmac.compare_digest(str(candidate), AUTH_TOKEN))
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
     def log_message(self, fmt, *args):
         pass
 
-    def _send(self, code, body, ctype="application/json; charset=utf-8"):
+    def _send(self, code, body, ctype="application/json; charset=utf-8", extra=None):
         data = body.encode("utf-8") if isinstance(body, str) else body
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+            "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; "
+            "form-action 'self'")
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
         self.end_headers()
         self.wfile.write(data)
 
     def _json(self, obj, code=200):
         self._send(code, json.dumps(obj, ensure_ascii=False))
 
+    def _host_ok(self):
+        bind_host, bind_port = self.server.server_address[:2]
+        return valid_host_header(self.headers.get("Host"), bind_host, bind_port)
+
+    def _authed(self):
+        if token_matches(self.headers.get("X-GXY-Token")):
+            return True
+        cookie = self.headers.get("Cookie") or ""
+        for part in cookie.split(";"):
+            name, _, value = part.strip().partition("=")
+            if name == "gxy_token" and token_matches(urllib.parse.unquote(value)):
+                return True
+        return False
+
+    def _require_auth(self):
+        if not self._host_ok():
+            self._json({"ok": False, "error": "invalid host"}, 403)
+            return False
+        if not self._authed():
+            self._json({"ok": False, "error": "unauthorized"}, 401)
+            return False
+        return True
+
     def do_GET(self):
         u = urllib.parse.urlsplit(self.path)
         if u.path in ("/", "/index.html"):
+            if not self._host_ok():
+                return self._json({"ok": False, "error": "invalid host"}, 403)
+            query_token = (urllib.parse.parse_qs(u.query).get("token") or [""])[0]
+            if token_matches(query_token):
+                cookie = ("gxy_token=%s; HttpOnly; SameSite=Strict; Path=/"
+                          % urllib.parse.quote(AUTH_TOKEN, safe=""))
+                return self._send(302, b"", "text/plain; charset=utf-8",
+                                  {"Location": "/", "Set-Cookie": cookie})
+            if not self._authed():
+                return self._send(
+                    401,
+                    "未授权：请打开终端里打印的带 token 的控制台链接。",
+                    "text/plain; charset=utf-8")
             return self._send(200, PAGE, "text/html; charset=utf-8")
+        if not self._require_auth():
+            return
         if u.path == "/api/overview":
             with LOCK:
                 return self._json(overview())
@@ -652,10 +783,38 @@ class Handler(BaseHTTPRequestHandler):
         fn = POST.get(u.path)
         if not fn:
             return self._json({"ok": False, "error": "not found"}, 404)
+        if not self._require_auth():
+            return
+        if self.headers.get("X-GXY-Request") != "1":
+            return self._json({"ok": False, "error": "missing request header"}, 403)
+        if not valid_origin(self.headers.get("Origin"), self.headers.get("Host")):
+            return self._json({"ok": False, "error": "invalid origin"}, 403)
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != "application/json":
+            return self._json({"ok": False, "error": "content-type must be application/json"}, 415)
         try:
             ln = int(self.headers.get("Content-Length") or 0)
+        except Exception:
+            return self._json({"ok": False, "error": "invalid content-length"}, 400)
+        if ln < 0 or ln > MAX_BODY_BYTES:
+            # Drain a bounded amount so well-behaved clients get the 413
+            # instead of a reset connection, then close.
+            remaining = min(ln, MAX_BODY_BYTES * 4) if ln > 0 else 0
+            try:
+                while remaining > 0:
+                    chunk = self.rfile.read(min(65536, remaining))
+                    if not chunk:
+                        break
+                    remaining -= len(chunk)
+            except Exception:
+                pass
+            self.close_connection = True
+            return self._json({"ok": False, "error": "request body too large"}, 413)
+        try:
             raw = self.rfile.read(ln) if ln else b"{}"
             payload = json.loads(raw.decode("utf-8") or "{}")
+            if not isinstance(payload, dict):
+                raise ValueError("payload must be an object")
         except Exception as e:
             return self._json({"ok": False, "error": "bad json: %s" % e}, 400)
         try:
@@ -666,10 +825,27 @@ class Handler(BaseHTTPRequestHandler):
         return self._json(res)
 
 
-def serve(host="127.0.0.1", port=8765):
+def make_server(host="127.0.0.1", port=8765, token=None):
+    global AUTH_TOKEN
+    token = token or os.environ.get("GXY_WEB_TOKEN") or ""
+    if not _is_loopback(host) and not token:
+        raise ValueError(
+            "refusing to bind a non-loopback address without a token; "
+            "set GXY_WEB_TOKEN or pass --web-token")
+    AUTH_TOKEN = token or secrets.token_urlsafe(32)
     httpd = ThreadingHTTPServer((host, port), Handler)
-    url = "http://%s:%d/" % ("127.0.0.1" if host in ("0.0.0.0", "") else host, port)
-    print("[web] %s  (Ctrl+C to stop)" % url, flush=True)
+    return httpd, AUTH_TOKEN
+
+
+def serve(host="127.0.0.1", port=8765, token=None):
+    httpd, auth_token = make_server(host, port, token=token)
+    actual_port = httpd.server_address[1]
+    display_host = "127.0.0.1" if host in ("0.0.0.0", "") else host
+    print("[web] http://%s:%d/?token=%s  (Ctrl+C to stop)"
+          % (display_host, actual_port, urllib.parse.quote(auth_token, safe="")),
+          flush=True)
+    print("[web] 上面链接含访问令牌，不要分享；打开后浏览器会保存登录 cookie。",
+          flush=True)
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
@@ -682,8 +858,13 @@ def main():
     ap = argparse.ArgumentParser(description="local web console")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--token", default=None,
+                    help="required for non-loopback hosts; prefer GXY_WEB_TOKEN")
     a = ap.parse_args()
-    serve(a.host, a.port)
+    try:
+        serve(a.host, a.port, token=a.token)
+    except ValueError as e:
+        ap.exit(2, "[!] %s\n" % e)
 
 
 if __name__ == "__main__":

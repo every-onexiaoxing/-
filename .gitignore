@@ -4,6 +4,13 @@ state.json
 run.log
 report_*.txt
 captcha_state.json
+session.json
+captcha_cooldown.txt
+clock_captcha.png
+cap/
+.pii-denylist.local
+daemon.lock
+*.log
 
 # python
 __pycache__/

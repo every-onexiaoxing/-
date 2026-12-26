@@ -3,7 +3,7 @@
 多账号打卡 + 上下班排程 + 周报/日报/月报自动生成，支持接入 OpenAI 兼容大模型。
 两种形态：**源码直跑**（Python）与 **单文件 exe**（免安装，双击即用）。
 
-当前版本 **v1.2.0**
+当前版本 **v1.2.1**（源码；release 目录的 exe 仍为 v1.2.0，尚未包含本版安全修复）
 
 ---
 
@@ -163,7 +163,7 @@ daemon                # 常驻，20 秒轮询
 paper --rtype week    # 周报（day / month 同理）
 paper --rtype week --dry --content "自定义正文"
 captcha --image a.png --words 河,报,拿   # 离线测识别器
-web --port 8765       # 启动本机 Web 控制台 http://127.0.0.1:8765/
+web --port 8765       # 启动本机 Web 控制台（打开终端打印的带 token 链接）
 diag                  # 自检
 clean                 # 清登录态 / 日志 / 报告草稿
 ```
@@ -275,6 +275,9 @@ config.example.json  配置模板（不含真实地址）
 - 每次写操作前先查当日状态，重复执行不会产生重复打卡
 - 坐标与地址按 `config.json` 原样写入考勤记录，教师端可见
 - 首次登录过一次滑块验证码，之后靠 `state.json` 的 token 复用（约 14 天）
+- `config.json` / `state.json` 含明文密码、API Key 与 token；程序以原子写入并尽量收紧为仅所有者可读写，仍请勿分享、同步到公开仓库或发给他人
+- 登录态按手机号绑定：更换账号手机号或密码后旧登录态失效，需要重新登录
+- daemon 每分钟重新读取 `config.json`，停用账号后下一分钟即停止处理；同一目录只允许一个 daemon 实例
 - `config.example.json` 与 `config.json` 模板中的地址、坐标均为占位串，填入自己的实地信息
 
 ---
@@ -302,12 +305,14 @@ province / city / country / lastDetailAddress` 一起写进 `config.json`，并�
 
 ## 十三、Web 控制台（v1.2.0）
 
-纯标准库，单文件，默认只绑本机回环，不对外暴露。
+纯标准库，单文件，默认只绑本机回环。启动时终端会打印一条带随机访问令牌的链接，
+用浏览器打开该链接后会写入 HttpOnly cookie 并跳转到无令牌地址；不要分享这条链接。
+所有页面和 API 都需要该令牌，并校验 Host / Origin。绑定非回环地址时必须先设置
+`GXY_WEB_TOKEN`（或传 `--web-token`），否则程序拒绝启动。
 
 ```bash
-python app.py web                 # http://127.0.0.1:8765/
+python app.py web                 # 打开终端打印的带 token 链接
 python app.py web --port 8765
-gongxueyun_lite.exe web           # exe 同样可用
 ```
 
 六个页签，去掉多余项，只留核心链路：

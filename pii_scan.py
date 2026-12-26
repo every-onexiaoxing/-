@@ -8,7 +8,6 @@ usage:
 exit code 1 if anything is found.
 """
 
-import base64
 import os
 import re
 import subprocess
@@ -22,34 +21,31 @@ PATTERNS = [
     ("student_id", re.compile(r"(?<![0-9A-Za-z])[1-9]\d{8}(?![0-9A-Za-z])")),
 ]
 
-# real-world strings from the deployment that must not leak
-DENY_B64 = [
-    "5a2f5L2R6ZKK",
-    "5LqR5Y2X5py655S16IGM5Lia5oqA5pyv5a2m6Zmi",
-    "6Zuo6Iqx5Y+w",
-    "6ZW/6Jm56Lev",
-    "5ZCI6IKl5biC6auY5paw5Yy6",
-    "MTkxODgxMjc4NTA=",
-    "MzE1NDIyOTM3Nw==",
-]
-DENY_WORDS = [base64.b64decode(x).decode() for x in DENY_B64]
+# Optional private denylist: one literal string per line in a local file that
+# must never be committed (see .gitignore). Point PII_DENY_FILE at it, or put
+# it at .pii-denylist.local in the repo root. The words themselves are
+# deliberately not stored in this repository, not even encoded.
+def _load_deny_words():
+    path = os.environ.get("PII_DENY_FILE") or ".pii-denylist.local"
+    try:
+        with open(path, encoding="utf-8") as f:
+            return [line.strip() for line in f
+                    if line.strip() and not line.lstrip().startswith("#")]
+    except Exception:
+        return []
 
-# public contact info that is allowed on purpose
-ALLOW = [
-    "velmablack871106@outlook.com",
-    "534440158",
-    "138xxxxxxxx",
-]
+
+DENY_WORDS = _load_deny_words()
 
 SKIP_DIRS = (".git", "__pycache__", ".venv", "venv", "build", "dist")
 SKIP_EXT = (".exe", ".png", ".jpg", ".pyc", ".zip", ".onnx")
 
 
-def allowed(text):
-    for a in ALLOW:
-        if a and a in text:
-            return True
-    return False
+def _mask(value):
+    value = str(value)
+    if len(value) <= 4:
+        return "***"
+    return value[:2] + "***" + value[-2:]
 
 
 def scan_text(name, text):
@@ -57,14 +53,12 @@ def scan_text(name, text):
     for line_no, line in enumerate(text.splitlines(), 1):
         if re.fullmatch(r"[0-9a-f]{40,64}", line.strip()):
             continue
-        if allowed(line):
-            continue
         for tag, rx in PATTERNS:
             for m in rx.finditer(line):
-                hits.append((name, line_no, tag, m.group(0)))
+                hits.append((name, line_no, tag, _mask(m.group(0))))
         for w in DENY_WORDS:
             if w in line:
-                hits.append((name, line_no, "deny_word", w))
+                hits.append((name, line_no, "deny_word", _mask(w)))
     return hits
 
 
@@ -76,7 +70,7 @@ def scan_worktree(root="."):
             if f.endswith(SKIP_EXT):
                 continue
             p = os.path.join(dp, f)
-            if f == "pii_scan.py":
+            if f in ("pii_scan.py", ".pii-denylist.local"):
                 continue
             try:
                 text = open(p, encoding="utf-8", errors="replace").read()
