@@ -7,6 +7,12 @@
 """
 import hashlib
 import os
+import sys as _sys
+try:
+    _sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    _sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+except Exception:
+    pass
 import re
 import sys
 
@@ -72,7 +78,6 @@ def main():
     t = sub(r"^`[0-9a-f]{64}`$", "`%s`" % sha, t, re.M)
     t = sub(r"\| 体积 \| [^|]*\|",
             "| 体积 | %s B（%.2f MB） |" % (format(size, ","), mb), t)
-    t = sub(r"精简版（[\d.]+ MB", "精简版（%.1f MB" % mb, t)
     write("README.md", t)
 
     # RELEASE_v<version>.md（存在才更新）
