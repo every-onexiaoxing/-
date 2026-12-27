@@ -25,12 +25,14 @@ def main():
     name = "gongxueyun_lite"
     if "--name" in sys.argv:
         name = sys.argv[sys.argv.index("--name") + 1]
-    try:
-        import ddddocr
-    except ImportError:
+    # 只定位包目录不真正 import：ddddocr 顶层 import 会因缺 cv2 打印中文报错，
+    # 在 Windows 非 UTF-8 控制台上还会二次崩溃
+    import importlib.util
+    spec = importlib.util.find_spec("ddddocr")
+    if spec is None or not spec.submodule_search_locations:
         raise SystemExit("ddddocr not installed: pip install --no-deps ddddocr "
                          "onnxruntime numpy pillow pycryptodome pyinstaller")
-    dd_dir = os.path.dirname(os.path.abspath(ddddocr.__file__))
+    dd_dir = os.path.abspath(spec.submodule_search_locations[0])
     sep = os.pathsep
     args = [
         sys.executable, "-m", "PyInstaller",
