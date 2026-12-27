@@ -1,6 +1,6 @@
 # 工学云 / 蘑菇丁 助手 v1.4.0
 
-> release 目录中的 `gongxueyun_lite.exe` 构建中，完成后同步更新为 v1.4.0。
+> release 目录中的 `gongxueyun_lite.exe` 已同步更新为 v1.4.0（66.94 MB，SHA256 `400b09e59294f326c64e214c3f8ec97c6f7e98a7e971014bf650eff57eb8b3a2`）。
 
 ## 验证码识别升级（ddddocr 内置进 exe）
 

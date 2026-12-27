@@ -1,13 +1,13 @@
-# 工学云 / 蘑菇丁 助手 v1.3.0（release）
+# 工学云 / 蘑菇丁 助手 v1.4.0（release）
 
 可直接下载运行的精简版（Windows x64，单文件，免安装 Python）。
 
 | 项 | 值 |
 |---|---|
 | 文件 | `gongxueyun_lite.exe` |
-| 大小 | 11005541 字节（10.50 MB） |
-| SHA256 | `347ff153925d3a7981153d778912d786d134316ea4ff385464c1936bda6cb171` |
-| MD5 | `7b34f47f0539617cba06f8da8974d6a1` |
+| 大小 | 70187253 字节（66.94 MB） |
+| SHA256 | `400b09e59294f326c64e214c3f8ec97c6f7e98a7e971014bf650eff57eb8b3a2` |
+| MD5 | `8ad66c3e2a11318021699db835add03f` |
 | 构建 | PyInstaller 6.22.3 / Python 3.12.10 / GitHub Actions (windows-latest) |
 
 ## 校验
